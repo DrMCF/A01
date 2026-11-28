@@ -1,0 +1,179 @@
+// A01Engine.h  Behavioural model of the 8-bit CPU synth ("Generator") and 16-step sequencer in the Roland A-01.
+// Written from the A-01 Owner's Manual and the Supplementary Manual (MIDI implementation / address map).
+// The synth firmware is closed, so every time/range constant marked "voiced" in A01Engine.cpp is an
+// estimate to be checked against Starsky's unit (capture/a01_capture.py).
+//
+// Signal path:
+//   8-bit oscillator (Saw / Square / PWM / Noise) -> 8-bit digital low-pass (Type1/2/3/Off, cutoff,
+//   resonance, env mod, LFO mod) -> digital VCA (ADSR or gate) -> 8-bit DAC at the engine clock
+//   (zero-order hold) -> output stage (RC low-pass, DC block).
+// Plus: LFO (sine / square / saw / random) to pitch, cutoff and pulse width; portamento; octave -3..+3;
+// mod-wheel vibrato; 16-step sequencer (scale, shuffle, step order, per-step note/gate/cutoff/reso/velocity).
+// All tone values are in the hardware's own units (0-127 etc.) so they map 1:1 onto SysEx.
+// No JUCE dependency.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace a01 {
+
+enum Wave { kSaw = 0, kSquare, kPwm, kNoise };                       // OSC S1-S4
+enum FilterType { kType1 = 0, kType2, kType3, kFilterOff };          // FIL S1-S4
+enum EnvMode { kEnv = 0, kGate };                                    // ENV S1-S2
+enum LfoWave { kSine = 0, kLfoSquare, kLfoSaw, kRandom };            // LFO S1-S4
+enum StepSwitch { kStepOff = 0, kStepOn, kStepTie };
+enum Scale { kScale32 = 0, kScale16, kScale16T, kScale8T };           // panel order [32] [16] [16T] [8T]
+enum StepOrder { kNormal = 0, kEvenOdd, kOddOnly, kEvenOnly, kOddThenEven, kEvenThenOdd, kRandomOrder };
+enum OffStep { kRest = 0, kSkip };
+
+// One tone (SYNTH mode). Ranges as in the address map.
+struct Tone
+{
+	int wave = kSaw;
+	int pw = 64;            // OSC R1, 0-127
+	int portaSw = 0;        // OSC R2, 0/1
+	int portaTime = 40;     // OSC R3, 1-126
+	int octave = 0;         // OSC R4, -3..+3
+	int filterType = kType1;
+	int cutoff = 90;        // FIL R1, 0-127
+	int reso = 30;          // FIL R2, 0-127
+	int envMod = 40;        // FIL R3, 0-127
+	int filterLfo = 0;      // FIL R4, 0-127
+	int envMode = kEnv;
+	int attack = 0;         // ENV R1, 0-126
+	int decay = 60;         // ENV R2, 0-126
+	int sustain = 90;       // ENV R3, 0-127
+	int release = 30;       // ENV R4, 0-126
+	int lfoWave = kSine;
+	int lfoPitch = 0;       // LFO R1 "LFO Mod", 0-127
+	int lfoRate = 64;       // LFO R2, 0-127
+	int lfoPwm = 0;         // LFO R3, 0-127
+};
+
+struct Step
+{
+	int sw = kStepOn;
+	int note = 48;          // 0-127
+	int gate = 50;          // 10-90 %
+	int cutoff = 0;         // -64..+63, offset on the tone's cutoff (voiced: sent as relative CC 74 on the unit)
+	int reso = 0;           // -64..+63, offset on the tone's resonance (relative CC 71)
+	int velocity = 100;     // 1-127
+};
+
+struct Pattern
+{
+	int lastStep = 16;      // 1-16
+	int shuffle = 0;        // 0-100 (voiced range)
+	int order = kNormal;
+	int scale = kScale16;
+	int offStep = kRest;
+	std::array<Step, 16> steps{};
+};
+
+struct Params
+{
+	Tone tone;
+	Pattern pat;
+	// sequencer transport / plugin
+	bool seqRun = false;
+	bool seqHostSync = true;
+	float tempo = 120.f;    // System Tempo, 40-240
+	int masterTune = 0;     // -64..+63 (0.1 cent? voiced: cents)
+	int bendRange = 2;      // semitones
+	int velSens = 64;       // 0-127 (voiced: the unit's velocity response is not documented)
+	float outGainDb = -6.f;
+};
+
+class Engine
+{
+public:
+	static constexpr double kEngineRate = 31250.0;   // voiced: 8-bit DAC / synth tick rate
+
+	Engine();
+	void prepare(double hostRate);
+	void reset();
+	void setParams(const Params& p) { p_ = p; }
+	const Params& params() const { return p_; }
+
+	// MIDI
+	void noteOn(int note, int velocity);
+	void noteOff(int note);
+	void pitchBend(int value14);          // 0..16383
+	void modWheel(int v) { modWheel_ = v; }
+	void hold(bool on);
+	void controlOffset(int cc, int value); // CC 71-77: relative (64 = no change), as on the unit
+	void resetControllers();
+	void allNotesOff();
+
+	void setHostTransport(bool valid, bool playing, double ppq, double bpm);
+	void render(float* left, float* right, int numSamples);
+
+	int currentStep() const { return seqRunning_ ? curStep_ : -1; }
+
+	// Sequencer events, so the plugin's sequencer can play the real unit.
+	struct SeqEvent { int sample; bool on; int note; int velocity; int cutoffOfs; int resoOfs; bool legato; };
+	void setEventOffset(int o) { evOffset_ = o; }
+	std::vector<SeqEvent>& seqEvents() { return seqEvents_; }
+
+	// for the editor's scope: the last 512 DAC values (like the unit's LFO "Zoom" waveform display)
+	void copyScope(int8_t* dst, int n) const;
+
+private:
+	void tickEngine();
+	void startNote(int note, int vel, bool retrigger);
+	void gateOff();
+	void updateVoicePitchTarget();
+	// sequencer
+	void seqProcessSample();
+	int  orderedStep(long long k);
+	void seqTrigger(long long k);
+	bool stepPlays(int idx) const;
+
+	Params p_;
+	double hostRate_ = 48000, engStep_ = 0, engAcc_ = 1.0;
+
+	// voice
+	std::vector<int> held_, sustained_;
+	bool holdPedal_ = false;
+	bool gate_ = false;
+	int velocity_ = 100;
+	float targetPitch_ = 60, pitch_ = 60;
+	float bend_ = 0;
+	int modWheel_ = 0;
+	int ccOfs_[8] = {};          // CC 71..77 offsets (-64..+63)
+	int stepCutOfs_ = 0, stepResOfs_ = 0;
+	uint32_t phase_ = 0;
+	uint16_t lfsr_ = 0x7FFF;
+	int8_t noise_ = 0;
+	uint32_t noisePh_ = 0;
+
+	// envelope (0..1, quantised to 8 bits on the way out)
+	enum Stage { kIdle, kAttack, kDecay, kSustain, kRelease } stage_ = kIdle;
+	float env_ = 0;
+
+	// LFO + vibrato
+	double lfoPh_ = 0, vibPh_ = 0; float lfoOut_ = 0, rnd_ = 0; uint32_t rng_ = 22222;
+
+	// filter (two Chamberlin sections, 8-bit-ish state)
+	float lp1_ = 0, bp1_ = 0, lp2_ = 0, bp2_ = 0;
+
+	// DAC + output
+	int8_t dac_ = 0;
+	float zoh_ = 0, rc_ = 0, rcCoef_ = 0, dcX_ = 0, dcY_ = 0, dcCoef_ = 0, outGain_ = 0.5f;
+	std::array<int8_t, 512> scope_{}; int scopePos_ = 0; int scopeDiv_ = 0;
+
+	// sequencer
+	bool seqRunning_ = false, prevRun_ = false;
+	bool hostValid_ = false, hostPlaying_ = false;
+	double hostPpq_ = 0, hostBpm_ = 120, beat_ = 0, beatInc_ = 0;
+	long long nextK_ = 0;        // next step counter to trigger
+	int curStep_ = 0, seqNote_ = -1;
+	double gateOffBeat_ = -1;
+	bool gateHeld_ = false;
+	uint32_t seqRng_ = 12345;
+	std::vector<SeqEvent> seqEvents_;
+	int evOffset_ = 0, evSample_ = 0;
+};
+
+} // namespace a01

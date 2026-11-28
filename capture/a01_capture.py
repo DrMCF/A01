@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Record a Roland A-01's synth for tuning the emulation. Tone settings are sent as SysEx (needs tonemap.json
+from `a01_sysex.py learn-tone`), notes over the same USB MIDI port, audio recorded from the PHONES jack.
+
+Setup
+  pip3 install mido python-rtmidi sounddevice soundfile numpy
+  A-01 USB -> Mac (MIDI). A-01 PHONES -> Scarlett input (pass it with --in, e.g. --in 5). A-01 volume at ~3 o'clock,
+  Scarlett gain so the loudest test peaks around -6 dBFS (run `level` first).
+  A-01 in SYNTH mode, SYSTEM Synth Ctrl Src = ALL (or MIDI ch 1).
+
+  python3 a01_capture.py list                         # audio devices + MIDI ports + tests
+  python3 a01_capture.py level --audio Scarlett --in 5
+  python3 a01_capture.py run --audio Scarlett --in 5 [--tests 'filter_*']
+
+Writes captures/<test>.wav (mono float32, 48 kHz) + captures/<test>.json (tone and the events sent).
+The temporary tone is overwritten during the run; the original is restored at the end.
+"""
+import argparse, fnmatch, json, os, sys, time, threading
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import a01_sysex as sx  # noqa: E402
+
+SR = 48000
+BASE = {'wave': 0, 'pw': 64, 'lfoPitch': 0, 'filterType': 3, 'cutoff': 127, 'reso': 0, 'filterLfo': 0, 'envMod': 0,
+        'attack': 0, 'decay': 64, 'sustain': 127, 'release': 0, 'envMode': 0, 'lfoWave': 0, 'lfoRate': 64, 'lfoPwm': 0,
+        'portaSw': 0, 'portaTime': 1, 'octave': 0}
+
+
+def N(t, note, dur, vel=100):
+    return [(t, [0x90, note, vel]), (t + dur, [0x80, note, 0])]
+
+
+def tests():
+    T = {}
+    # pitch / tuning / engine sample rate (aliasing of a high saw)
+    T['pitch_saw'] = [({}, sum((N(0.1 + i * 1.1, n, 1.0) for i, n in enumerate([24, 36, 48, 60, 72, 84, 96])), []))]
+    for w, name in enumerate(['saw', 'square', 'pwm', 'noise']):
+        T[f'wave_{name}'] = [({'wave': w}, N(0.1, 48, 1.5) + N(1.8, 72, 1.0))]
+    T['pwm_width'] = [({'wave': 2, 'pw': pw}, N(0.1, 48, 0.8)) for pw in (0, 32, 64, 96, 127)]
+    T['noise_pitch'] = [({'wave': 3}, sum((N(0.1 + i * 0.9, n, 0.8) for i, n in enumerate([24, 48, 72, 96])), []))]
+    # filters: static cutoff ladder per type, without and with resonance
+    for ft in range(3):
+        for r in (0, 64, 127):
+            T[f'filter_t{ft + 1}_r{r}'] = [({'filterType': ft, 'cutoff': c, 'reso': r}, N(0.05, 36, 0.6)) for c in range(0, 128, 16)] + \
+                                          [({'filterType': ft, 'cutoff': 127, 'reso': r}, N(0.05, 36, 0.6))]
+    T['filter_envmod'] = [({'filterType': 0, 'cutoff': 0, 'envMod': e, 'decay': 70, 'sustain': 0}, N(0.05, 36, 1.5)) for e in (0, 32, 64, 96, 127)]
+    T['filter_lfo'] = [({'filterType': 0, 'cutoff': 64, 'filterLfo': d, 'lfoRate': 40}, N(0.05, 36, 3.0)) for d in (32, 127)]
+    # envelope times
+    T['env_attack'] = [({'attack': v, 'decay': 0, 'sustain': 127}, N(0.05, 48, 9.0 if v > 100 else 3.0)) for v in (0, 32, 64, 96, 126)]
+    T['env_decay'] = [({'decay': v, 'sustain': 0}, N(0.05, 48, 12.0 if v > 100 else 3.0)) for v in (0, 32, 64, 96, 126)]
+    T['env_release'] = [({'release': v}, N(0.05, 48, 0.5)) for v in (0, 32, 64, 96, 126)]
+    T['env_sustain'] = [({'decay': 20, 'sustain': v}, N(0.05, 48, 1.0)) for v in (0, 32, 64, 96, 127)]
+    T['env_gate'] = [({'envMode': 1, 'attack': 100, 'release': 100}, N(0.05, 48, 0.6))]
+    # LFO
+    T['lfo_rate'] = [({'lfoPitch': 64, 'lfoRate': v}, N(0.05, 60, 5.0 if v < 40 else 2.5)) for v in (0, 32, 64, 96, 127)]
+    T['lfo_depth'] = [({'lfoPitch': v, 'lfoRate': 50}, N(0.05, 60, 2.0)) for v in (16, 32, 64, 96, 127)]
+    T['lfo_waves'] = [({'lfoPitch': 64, 'lfoRate': 40, 'lfoWave': w}, N(0.05, 60, 3.0)) for w in range(4)]
+    T['lfo_pwm'] = [({'wave': 2, 'pw': 64, 'lfoPwm': v, 'lfoRate': 40}, N(0.05, 48, 2.5)) for v in (32, 127)]
+    # portamento, octave, velocity
+    T['porta'] = [({'portaSw': 1, 'portaTime': v}, [(0.05, [0x90, 36, 100]), (0.8, [0x90, 60, 100]), (0.81, [0x80, 36, 0]), (2.8, [0x80, 60, 0])])
+                  for v in (1, 32, 64, 96, 126)]
+    T['octave'] = [({'octave': o}, N(0.05, 48, 0.6)) for o in range(-3, 4)]
+    T['velocity'] = [({}, N(0.05, 48, 0.5, v)) for v in (1, 32, 64, 100, 127)]
+    T['bend'] = [({}, [(0.05, [0x90, 60, 100]), (0.6, [0xE0, 0x7F, 0x7F]), (1.2, [0xE0, 0x00, 0x00]), (1.8, [0xE0, 0x00, 0x40]), (2.3, [0x80, 60, 0])])]
+    T['modwheel'] = [({}, [(0.05, [0x90, 60, 100]), (0.6, [0xB0, 1, 127]), (3.0, [0xB0, 1, 0]), (3.3, [0x80, 60, 0])])]
+    return T
+
+
+def pick_audio(name):
+    import sounddevice as sd
+    for i, d in enumerate(sd.query_devices()):
+        if name.lower() in d['name'].lower() and d['max_input_channels'] > 0:
+            return i, d
+    sys.exit(f"No audio input matching '{name}'. Run `list`.")
+
+
+def record(dev, ch, secs, play):
+    import sounddevice as sd
+    buf = sd.rec(int(secs * SR), samplerate=SR, channels=ch, device=dev, dtype='float32')
+    t = threading.Thread(target=play)
+    t.start(); sd.wait(); t.join()
+    return buf[:, ch - 1].copy()
+
+
+def cmd_list(a):
+    import sounddevice as sd, mido
+    print(sd.query_devices())
+    print('MIDI out:', mido.get_output_names())
+    print('Tests:', ' '.join(tests()))
+
+
+def apply_tone(L, tmpl, mapping, settings):
+    t = list(tmpl)
+    for pid, v in {**BASE, **settings}.items():
+        m = mapping.get(pid)
+        if m:
+            t[m['offset']] = max(0, min(127, v + (64 if pid == 'octave' else 0)))
+    L.write(sx.TEMP_TONE, t[:sx.TONE_SIZE])
+    time.sleep(0.15)
+    return t
+
+
+def cmd_level(a):
+    L = sx.Link(a)
+    dev, d = pick_audio(a.audio)
+    mapping = json.load(open(os.path.join(HERE, 'tonemap.json')))
+    orig = L.tone()
+    apply_tone(L, orig, mapping, {'wave': 1})
+    import mido
+    x = record(dev, a.inp, 1.5, lambda: (time.sleep(0.2), L.out.send(mido.Message('note_on', note=48, velocity=127)),
+                                         time.sleep(1.0), L.out.send(mido.Message('note_off', note=48))))
+    L.write(sx.TEMP_TONE, orig)
+    pk = float(np.max(np.abs(x)))
+    print(f'peak {20 * np.log10(pk + 1e-9):.1f} dBFS (aim for about -6)')
+
+
+def cmd_run(a):
+    import mido, soundfile as sf
+    L = sx.Link(a)
+    dev, d = pick_audio(a.audio)
+    mapping = json.load(open(os.path.join(HERE, 'tonemap.json')))
+    os.makedirs(os.path.join(HERE, 'captures'), exist_ok=True)
+    orig = L.tone()
+    L.out.send(mido.Message('control_change', control=121, value=0))
+    try:
+        for name, parts in tests().items():
+            if a.tests and not any(fnmatch.fnmatch(name, p) for p in a.tests):
+                continue
+            print(f'{name} ({len(parts)} parts)', flush=True)
+            audio, meta = [], []
+            for settings, events in parts:
+                apply_tone(L, orig, mapping, settings)
+                dur = max(t for t, _ in events) + 1.0 + (10.0 if settings.get('release', 0) > 100 else 0.0)
+
+                def play(ev=events):
+                    t0 = time.perf_counter()
+                    for t, msg in sorted(ev, key=lambda e: e[0]):
+                        while time.perf_counter() - t0 < t:
+                            time.sleep(0.0005)
+                        L.out.send(mido.Message.from_bytes(msg))
+                x = record(dev, a.inp, dur, play)
+                audio.append(x); audio.append(np.zeros(int(0.1 * SR), np.float32))
+                meta.append({'settings': {**BASE, **settings}, 'events': events, 'seconds': dur})
+            sf.write(os.path.join(HERE, 'captures', f'{name}.wav'), np.concatenate(audio), SR, subtype='FLOAT')
+            json.dump(meta, open(os.path.join(HERE, 'captures', f'{name}.json'), 'w'), indent=1)
+    finally:
+        L.out.send(mido.Message('control_change', control=123, value=0))
+        L.write(sx.TEMP_TONE, orig)
+        print('original tone restored')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('cmd', choices=['list', 'level', 'run'])
+    ap.add_argument('--port', default='A-01')
+    ap.add_argument('--dev', type=lambda s: int(s, 0), default=0x10)
+    ap.add_argument('--audio', default='Scarlett')
+    ap.add_argument('--in', dest='inp', type=int, default=1, help='Scarlett input number the PHONES jack goes into')
+    ap.add_argument('--tests', nargs='*')
+    a = ap.parse_args()
+    {'list': cmd_list, 'level': cmd_level, 'run': cmd_run}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()

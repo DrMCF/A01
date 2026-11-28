@@ -1,0 +1,64 @@
+// PluginEditor.h  Panel for the A-01 Generator emulation: OSC / FIL / ENV / LFO sections laid out like the
+// unit's four pages, a waveform display (like the LCD), the 16-step pattern editor, hardware link bar and keyboard.
+// Placeholder graphics.
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "PluginProcessor.h"
+
+class A01Look : public juce::LookAndFeel_V4
+{
+public:
+	A01Look();
+	void drawRotarySlider(juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
+};
+
+class A01Editor : public juce::AudioProcessorEditor, private juce::Timer
+{
+public:
+	explicit A01Editor(A01Processor&);
+	~A01Editor() override;
+	void paint(juce::Graphics&) override;
+	void resized() override;
+
+private:
+	using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
+	using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+	using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
+
+	struct Knob { juce::Slider s; juce::Label l; std::unique_ptr<SA> a; };
+	struct Choice { juce::ComboBox c; juce::Label l; std::unique_ptr<CA> a; };
+	struct Toggle { juce::ToggleButton b; std::unique_ptr<BA> a; };
+	struct StepUi { juce::ComboBox sw; std::unique_ptr<CA> swA; std::array<juce::Slider, 5> v; std::array<std::unique_ptr<SA>, 5> a; };
+
+	Knob& knob(const juce::String& id, const juce::String& label);
+	Choice& choice(const juce::String& id, const juce::String& label);
+	Toggle& toggle(const juce::String& id, const juce::String& label);
+	void timerCallback() override;
+	void refreshHardwareDevices();
+
+	A01Processor& proc_;
+	A01Look look_;
+	std::map<juce::String, std::unique_ptr<Knob>> knobs_;
+	std::map<juce::String, std::unique_ptr<Choice>> choices_;
+	std::map<juce::String, std::unique_ptr<Toggle>> toggles_;
+	std::array<StepUi, 16> steps_;
+	juce::ComboBox preset_;
+	juce::TextButton defaultPat_{ "Default pattern" };
+	juce::MidiKeyboardComponent keyboard_;
+
+	juce::ComboBox hwDevice_, hwChannel_, hwDevId_;
+	juce::ToggleButton hwSend_{ "Send edits" }, hwNotes_{ "Play notes" }, hwClock_{ "Send clock" };
+	juce::TextButton hwGet_{ "Get tone" }, hwPut_{ "Send tone" };
+	juce::Label hwStatus_;
+	juce::Array<juce::MidiDeviceInfo> hwDevices_;
+	juce::String statusText_;
+	int hwTick_ = 0, statusAge_ = 0;
+
+	std::vector<std::pair<juce::Rectangle<int>, juce::String>> sections_;
+	std::array<juce::Rectangle<int>, 16> stepLeds_;
+	juce::Rectangle<int> scopeArea_;
+	std::array<int8_t, 256> scope_{};
+	int shownStep_ = -2;
+
+	JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(A01Editor)
+};
