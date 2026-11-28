@@ -126,18 +126,30 @@ constexpr uint8_t kModelId[4] = { 0x00, 0x00, 0x00, 0x1B };
 constexpr uint8_t kDefaultDevice = 0x10;
 constexpr uint32_t kTempTone = 0x00200000, kToneSize = 0x28, kTempPattern = 0x00400000;
 
-// Tone parameter offsets inside the 28H-byte tone block (bytes 00-0F = name, 16 ASCII chars).
-// UNVERIFIED: order taken from the address-map listing; confirm with `capture/a01_sysex.py learn-tone`
-// and replace these numbers (the script prints this table ready to paste), then set kToneMapVerified.
+// Tone parameter offsets inside the 28H-byte tone block (bytes 00-0F = name, 16 ASCII chars; 23-27 unused).
+// Decoded 28 Nov 2026 from a bulk dump of Starsky's A-01 (the 16 factory tones: wave byte matches every tone name,
+// LFO PWM is only set on PWM tones, A/D/R never exceed 126, octave sits at 62-66 = -2..+2).
+// Not yet confirmed by writing to the unit (DT1), hence kToneMapVerified = false.
 struct ToneField { const char* id; int offset; int bias; };   // stored = value + bias
 constexpr bool kToneMapVerified = false;
 inline constexpr ToneField kToneMap[] = {
-	{ "wave", 0x10, 0 },      { "pw", 0x11, 0 },        { "lfoPitch", 0x12, 0 },
-	{ "filterType", 0x13, 0 },{ "cutoff", 0x14, 0 },    { "reso", 0x15, 0 },     { "filterLfo", 0x16, 0 }, { "envMod", 0x17, 0 },
-	{ "attack", 0x18, 0 },    { "decay", 0x19, 0 },     { "sustain", 0x1A, 0 },  { "release", 0x1B, 0 },   { "envMode", 0x1C, 0 },
-	{ "lfoWave", 0x1D, 0 },   { "lfoRate", 0x1E, 0 },   { "lfoPwm", 0x1F, 0 },
+	{ "wave", 0x10, 0 },      { "pw", 0x11, 0 },        { "lfoPitch", 0x12, 0 },  { "lfoPwm", 0x13, 0 },
+	{ "filterType", 0x14, 0 },{ "cutoff", 0x15, 0 },    { "reso", 0x16, 0 },      { "filterLfo", 0x17, 0 }, { "envMod", 0x18, 0 },
+	{ "attack", 0x19, 0 },    { "decay", 0x1A, 0 },     { "sustain", 0x1B, 0 },   { "release", 0x1C, 0 },   { "envMode", 0x1D, 0 },
+	{ "lfoWave", 0x1E, 0 },   { "lfoRate", 0x1F, 0 },
 	{ "portaSw", 0x20, 0 },   { "portaTime", 0x21, 0 }, { "octave", 0x22, 64 },
 };
+
+// Pattern block layout (Temporary Pattern 00 40 xx xx, User Pattern n 01 4n xx xx), from the bulk dump:
+//   +00 00 (4)  common: scale?, last step (0-15), off step?, ?
+//   +10 00 (16) step switch, one byte per step (01 on, 02 seen: tie?)
+//   +11 00 (32) step note, two nibbles per step (hi, lo)
+//   +12 00 (16) step velocity
+//   +13 00 (16) step gate
+//   +14 00 (32) step cutoff, two nibbles per step (0F 0F = no change)
+//   +15 00 (32) step resonance, two nibbles per step (0F 0F = no change)
+//   +20 00 (16) pattern name
+// To be confirmed with learn-pattern before the plugin sends patterns.
 
 // Factory presets: original patches for this emulation (not Roland's factory tones).
 struct Preset { const char* name; std::vector<std::pair<const char*, float>> values; };

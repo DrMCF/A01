@@ -13,6 +13,8 @@ Commands (run in this order the first time)
   python3 a01_sysex.py bulk                 # run SYSTEM > Bulk Dump on the unit; records every block it sends (layout.json)
   python3 a01_sysex.py learn-pattern        # GUIDED: maps the pattern bytes (needs layout.json from `bulk`)
   python3 a01_sysex.py monitor              # print everything the unit sends
+  python3 a01_sysex.py probe                # tries RQ1 with several device IDs / sizes, saves probe.json
+  python3 a01_sysex.py poke cutoff 0        # writes one tone parameter (DT1) to the temporary tone
 Options: --port A-01   --dev 0x10
 
 All dumps are saved in dumps/ as .syx so they can be diffed later. Nothing is written to the unit's
@@ -26,26 +28,26 @@ MODEL = [0x00, 0x00, 0x00, 0x1B]
 TEMP_TONE, TONE_SIZE = 0x00200000, 0x28
 TEMP_PATTERN = 0x00400000
 
-# Guessed offsets (same table as plugin/src/Params.h kToneMap): id -> (offset, bias, test value, panel instruction)
+# Offsets decoded from a bulk dump (same table as plugin/src/Params.h kToneMap): id -> (offset, bias, test value, panel instruction)
 TONE_GUESS = {
-    'wave':       (0x10, 0,  2,  'OSC page: press S1 (Saw), then S4 (Noise)'),
-    'pw':         (0x11, 0,  100, 'OSC page: turn R1 (PW) fully left, then fully right'),
-    'lfoPitch':   (0x12, 0,  100, 'LFO page: turn R1 (LFO Mod) fully left, then fully right'),
-    'filterType': (0x13, 0,  2,  'FIL page: press S1 (Type1), then S4 (OFF)'),
-    'cutoff':     (0x14, 0,  100, 'FIL page: turn R1 (Cutoff) fully left, then fully right'),
-    'reso':       (0x15, 0,  100, 'FIL page: turn R2 (Resonance) fully left, then fully right'),
-    'filterLfo':  (0x16, 0,  100, 'FIL page: turn R4 (LFO Mod) fully left, then fully right'),
-    'envMod':     (0x17, 0,  100, 'FIL page: turn R3 (Envelope Mod) fully left, then fully right'),
-    'attack':     (0x18, 0,  100, 'ENV page: turn R1 (Attack) fully left, then fully right'),
-    'decay':      (0x19, 0,  100, 'ENV page: turn R2 (Decay) fully left, then fully right'),
-    'sustain':    (0x1A, 0,  100, 'ENV page: turn R3 (Sustain) fully left, then fully right'),
-    'release':    (0x1B, 0,  100, 'ENV page: turn R4 (Release) fully left, then fully right'),
-    'envMode':    (0x1C, 0,  1,  'ENV page: press S1 (Envelope), then S2 (Gate)'),
-    'lfoWave':    (0x1D, 0,  2,  'LFO page: press S1 (Sine), then S4 (Random)'),
-    'lfoRate':    (0x1E, 0,  100, 'LFO page: turn R2 (LFO Rate) fully left, then fully right'),
-    'lfoPwm':     (0x1F, 0,  100, 'LFO page: turn R3 (LFO PWM) fully left, then fully right'),
-    'portaSw':    (0x20, 0,  1,  'OSC page: set R2 (Portamento) OFF, then ON'),
-    'portaTime':  (0x21, 0,  100, 'OSC page: turn R3 (Portamento Time) fully left, then fully right'),
+    'wave':       (0x10, 0, 2,  'OSC page: press S1 (Saw), then S4 (Noise)'),
+    'pw':         (0x11, 0, 100, 'OSC page: turn R1 (PW) fully left, then fully right'),
+    'lfoPitch':   (0x12, 0, 100, 'LFO page: turn R1 (LFO Mod) fully left, then fully right'),
+    'filterType': (0x14, 0, 2,  'FIL page: press S1 (Type1), then S4 (OFF)'),
+    'cutoff':     (0x15, 0, 100, 'FIL page: turn R1 (Cutoff) fully left, then fully right'),
+    'reso':       (0x16, 0, 100, 'FIL page: turn R2 (Resonance) fully left, then fully right'),
+    'filterLfo':  (0x17, 0, 100, 'FIL page: turn R4 (LFO Mod) fully left, then fully right'),
+    'envMod':     (0x18, 0, 100, 'FIL page: turn R3 (Envelope Mod) fully left, then fully right'),
+    'attack':     (0x19, 0, 100, 'ENV page: turn R1 (Attack) fully left, then fully right'),
+    'decay':      (0x1A, 0, 100, 'ENV page: turn R2 (Decay) fully left, then fully right'),
+    'sustain':    (0x1B, 0, 100, 'ENV page: turn R3 (Sustain) fully left, then fully right'),
+    'release':    (0x1C, 0, 100, 'ENV page: turn R4 (Release) fully left, then fully right'),
+    'envMode':    (0x1D, 0, 1,  'ENV page: press S1 (Envelope), then S2 (Gate)'),
+    'lfoWave':    (0x1E, 0, 2,  'LFO page: press S1 (Sine), then S4 (Random)'),
+    'lfoRate':    (0x1F, 0, 100, 'LFO page: turn R2 (LFO Rate) fully left, then fully right'),
+    'lfoPwm':     (0x13, 0, 100, 'LFO page: turn R3 (LFO PWM) fully left, then fully right'),
+    'portaSw':    (0x20, 0, 1,  'OSC page: set R2 (Portamento) OFF, then ON'),
+    'portaTime':  (0x21, 0, 100, 'OSC page: turn R3 (Portamento Time) fully left, then fully right'),
     'octave':     (0x22, 64, 66, 'OSC page: turn R4 (Octave) fully left (-3), then fully right (+3)'),
 }
 
@@ -159,7 +161,10 @@ def cmd_monitor(a):
             continue
         if m.type == 'sysex':
             p = parse_dt1(m.data)
-            print(f'DT1 {p[0]:08X} len {len(p[1])}: ' + ' '.join(f'{x:02X}' for x in p[1][:32]) if p else m, flush=True)
+            if p:
+                print(f'DT1 dev {m.data[1]:02X} {p[0]:08X} len {len(p[1])}: ' + ' '.join(f'{x:02X}' for x in p[1]), flush=True)
+            else:
+                print('SYSEX ' + ' '.join(f'{x:02X}' for x in m.data), flush=True)
         else:
             print(m, flush=True)
 
@@ -294,15 +299,49 @@ def cmd_learn_pattern(a):
     print('Saved patternmap.json')
 
 
+def cmd_probe(a):
+    """Send RQ1 for the temporary tone and the system block with every device ID; log every reply (raw)."""
+    L = Link(a)
+    log = []
+    tries = [(TEMP_TONE, TONE_SIZE, 'temp tone'), (TEMP_TONE, 0x20, 'tone x20'), (0x01200000, TONE_SIZE, 'user tn 1'),
+             (0x00000000, 0x1A, 'system'), (0x00400000, 0x04, 'pat cmn')]
+    for dev in ([a.dev] if a.only else [0x10, 0x11, 0x7F]):
+        for addr, size, what in tries:
+            L.drain()
+            msg = rq1(dev, addr, size)
+            L.send(msg)
+            t0, got = time.time(), []
+            while time.time() - t0 < 0.5:
+                for m in L.inp.iter_pending():
+                    if m.type != 'clock':
+                        got.append(m.hex() if m.type == 'sysex' else str(m))
+                time.sleep(0.005)
+            line = f'dev {dev:02X} {what:9s}: ' + (f'{len(got)} replies' if got else 'nothing')
+            print(line, flush=True)
+            log.append({'dev': dev, 'what': what, 'sent': ' '.join(f'{x:02X}' for x in [0xF0] + msg + [0xF7]), 'replies': got})
+    json.dump(log, open(os.path.join(HERE, 'probe.json'), 'w'), indent=1)
+    print('Saved probe.json')
+
+
+def cmd_poke(a):
+    """Write one tone parameter to the temporary tone, e.g. `poke cutoff 0`. Watch the A-01's display / listen."""
+    pid, val = a.args[0], int(a.args[1])
+    off, bias = TONE_GUESS[pid][0], TONE_GUESS[pid][1]
+    L = Link(a)
+    L.write(TEMP_TONE + off, [max(0, min(127, val + bias))])
+    print(f'wrote {pid} = {val} (byte {off:02X} = {val + bias})')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', choices=['list', 'monitor', 'dump-tone', 'verify-tone', 'learn-tone', 'bulk', 'learn-pattern'])
+    ap.add_argument('cmd', choices=['list', 'monitor', 'probe', 'poke', 'dump-tone', 'verify-tone', 'learn-tone', 'bulk', 'learn-pattern'])
+    ap.add_argument('args', nargs='*')
     ap.add_argument('--port', default='A-01')
     ap.add_argument('--dev', type=lambda s: int(s, 0), default=0x10)
     ap.add_argument('--only', nargs='*')
     ap.add_argument('--secs', type=float, default=20)
     a = ap.parse_args()
-    {'list': cmd_list, 'monitor': cmd_monitor, 'dump-tone': cmd_dump_tone, 'verify-tone': cmd_verify_tone,
+    {'list': cmd_list, 'monitor': cmd_monitor, 'probe': cmd_probe, 'poke': cmd_poke, 'dump-tone': cmd_dump_tone, 'verify-tone': cmd_verify_tone,
      'learn-tone': cmd_learn_tone, 'bulk': cmd_bulk, 'learn-pattern': cmd_learn_pattern}[a.cmd](a)
 
 
