@@ -32,8 +32,8 @@ python3 a01_sysex.py verify-tone     # automatic: which offsets the unit accepts
 python3 a01_sysex.py learn-tone      # guided: maps each control to its byte, prints kToneMap
 python3 a01_sysex.py bulk            # records SYSTEM > Bulk Dump: every block address/size
 python3 a01_sysex.py learn-pattern   # guided: maps the pattern bytes
-python3 a01_capture.py level --in N  # PHONES -> Scarlett input N
-python3 a01_capture.py run --in N    # 32 audio tests -> captures/
+python3 a01_capture.py level        # PHONES (stereo) -> Scarlett inputs 5+6
+python3 a01_capture.py run          # 32 audio tests -> captures/
 ```
 
 ## Estimates to check against the unit

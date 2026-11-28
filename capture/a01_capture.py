@@ -4,15 +4,15 @@ from `a01_sysex.py learn-tone`), notes over the same USB MIDI port, audio record
 
 Setup
   pip3 install mido python-rtmidi sounddevice soundfile numpy
-  A-01 USB -> Mac (MIDI). A-01 PHONES -> Scarlett input (pass it with --in, e.g. --in 5). A-01 volume at ~3 o'clock,
+  A-01 USB -> Mac (MIDI). A-01 PHONES (stereo) -> Scarlett inputs 5 + 6 (the default; change with --in 5,6). A-01 volume at ~3 o'clock,
   Scarlett gain so the loudest test peaks around -6 dBFS (run `level` first).
   A-01 in SYNTH mode, SYSTEM Synth Ctrl Src = ALL (or MIDI ch 1).
 
   python3 a01_capture.py list                         # audio devices + MIDI ports + tests
-  python3 a01_capture.py level --audio Scarlett --in 5
-  python3 a01_capture.py run --audio Scarlett --in 5 [--tests 'filter_*']
+  python3 a01_capture.py level
+  python3 a01_capture.py run [--tests 'filter_*']
 
-Writes captures/<test>.wav (mono float32, 48 kHz) + captures/<test>.json (tone and the events sent).
+Writes captures/<test>.wav (stereo float32, 48 kHz: input 5 = L, 6 = R) + captures/<test>.json (tone and the events sent).
 The temporary tone is overwritten during the run; the original is restored at the end.
 """
 import argparse, fnmatch, json, os, sys, time, threading
@@ -76,12 +76,13 @@ def pick_audio(name):
     sys.exit(f"No audio input matching '{name}'. Run `list`.")
 
 
-def record(dev, ch, secs, play):
+def record(dev, chans, secs, play):
+    """chans: 1-based input numbers, e.g. [5, 6]. Returns (frames, len(chans))."""
     import sounddevice as sd
-    buf = sd.rec(int(secs * SR), samplerate=SR, channels=ch, device=dev, dtype='float32')
+    buf = sd.rec(int(secs * SR), samplerate=SR, channels=max(chans), device=dev, dtype='float32')
     t = threading.Thread(target=play)
     t.start(); sd.wait(); t.join()
-    return buf[:, ch - 1].copy()
+    return buf[:, [c - 1 for c in chans]].copy()
 
 
 def cmd_list(a):
@@ -112,8 +113,9 @@ def cmd_level(a):
     x = record(dev, a.inp, 1.5, lambda: (time.sleep(0.2), L.out.send(mido.Message('note_on', note=48, velocity=127)),
                                          time.sleep(1.0), L.out.send(mido.Message('note_off', note=48))))
     L.write(sx.TEMP_TONE, orig)
-    pk = float(np.max(np.abs(x)))
-    print(f'peak {20 * np.log10(pk + 1e-9):.1f} dBFS (aim for about -6)')
+    for k, c in enumerate(a.inp):
+        pk = float(np.max(np.abs(x[:, k])))
+        print(f'input {c}: peak {20 * np.log10(pk + 1e-9):.1f} dBFS (aim for about -6)')
 
 
 def cmd_run(a):
@@ -141,7 +143,7 @@ def cmd_run(a):
                             time.sleep(0.0005)
                         L.out.send(mido.Message.from_bytes(msg))
                 x = record(dev, a.inp, dur, play)
-                audio.append(x); audio.append(np.zeros(int(0.1 * SR), np.float32))
+                audio.append(x); audio.append(np.zeros((int(0.1 * SR), x.shape[1]), np.float32))
                 meta.append({'settings': {**BASE, **settings}, 'events': events, 'seconds': dur})
             sf.write(os.path.join(HERE, 'captures', f'{name}.wav'), np.concatenate(audio), SR, subtype='FLOAT')
             json.dump(meta, open(os.path.join(HERE, 'captures', f'{name}.json'), 'w'), indent=1)
@@ -157,7 +159,8 @@ def main():
     ap.add_argument('--port', default='A-01')
     ap.add_argument('--dev', type=lambda s: int(s, 0), default=0x10)
     ap.add_argument('--audio', default='Scarlett')
-    ap.add_argument('--in', dest='inp', type=int, default=1, help='Scarlett input number the PHONES jack goes into')
+    ap.add_argument('--in', dest='inp', type=lambda s: [int(x) for x in s.split(',')], default=[5, 6],
+                    help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
     a = ap.parse_args()
     {'list': cmd_list, 'level': cmd_level, 'run': cmd_run}[a.cmd](a)
