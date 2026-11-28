@@ -153,9 +153,52 @@ def cmd_run(a):
         print('original tone restored')
 
 
+def cmd_writetest(a):
+    """Does the A-01 play MIDI notes, and does it accept SysEx writes? Plays a held note, records it,
+    writes cutoff 0 / cutoff 127 / wave Noise / back, and measures level + brightness of each part."""
+    import mido, soundfile as sf
+    L = sx.Link(a)
+    dev, d = pick_audio(a.audio)
+    off = {k: v[0] for k, v in sx.TONE_GUESS.items()}
+    steps = [('note only', None), ('cutoff 0', ('cutoff', 0)), ('cutoff 127', ('cutoff', 127)),
+             ('wave noise', ('wave', 3)), ('wave saw', ('wave', 0))]
+    seg = 0.8
+    marks = []
+
+    def play():
+        t0 = time.perf_counter()
+        L.out.send(mido.Message('note_on', note=48, velocity=110))
+        for i, (name, w) in enumerate(steps):
+            while time.perf_counter() - t0 < 0.2 + i * seg:
+                time.sleep(0.001)
+            if w:
+                L.write(sx.TEMP_TONE + off[w[0]], [w[1]])
+            marks.append(time.perf_counter() - t0)
+        while time.perf_counter() - t0 < 0.2 + len(steps) * seg:
+            time.sleep(0.001)
+        L.out.send(mido.Message('note_off', note=48))
+    x = record(dev, a.inp, 0.6 + len(steps) * seg, play)
+    os.makedirs(os.path.join(HERE, 'captures'), exist_ok=True)
+    sf.write(os.path.join(HERE, 'captures', 'writetest.wav'), x, SR, subtype='FLOAT')
+    mono = x.mean(axis=1)
+    res = []
+    print(f'{"part":12s} {"level dBFS":>10s} {"brightness Hz":>14s}')
+    for i, (name, _) in enumerate(steps):
+        a0 = int((0.2 + i * seg + 0.2) * SR); b0 = int((0.2 + (i + 1) * seg) * SR)
+        y = mono[a0:b0]
+        rms = float(np.sqrt(np.mean(y ** 2)) + 1e-12)
+        sp = np.abs(np.fft.rfft(y * np.hanning(len(y)))); f = np.fft.rfftfreq(len(y), 1 / SR)
+        cen = float((sp * f).sum() / (sp.sum() + 1e-12))
+        res.append({'part': name, 'dbfs': 20 * np.log10(rms), 'centroid': cen})
+        print(f'{name:12s} {20 * np.log10(rms):10.1f} {cen:14.0f}')
+    json.dump(res, open(os.path.join(HERE, 'captures', 'writetest.json'), 'w'), indent=1)
+    if res[0]['dbfs'] < -60:
+        print('\nNo sound recorded for the note: check Synth Ctrl Src (ALL), SYNTH mode, A-01 volume, and Scarlett inputs 5/6.')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', choices=['list', 'level', 'run'])
+    ap.add_argument('cmd', choices=['list', 'level', 'run', 'writetest'])
     ap.add_argument('--port', default='A-01')
     ap.add_argument('--dev', type=lambda s: int(s, 0), default=0x10)
     ap.add_argument('--audio', default='Scarlett')
@@ -163,7 +206,7 @@ def main():
                     help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
     a = ap.parse_args()
-    {'list': cmd_list, 'level': cmd_level, 'run': cmd_run}[a.cmd](a)
+    {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest}[a.cmd](a)
 
 
 if __name__ == '__main__':
