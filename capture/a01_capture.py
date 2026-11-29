@@ -79,6 +79,84 @@ def tests():
     return T
 
 
+def tests_full():
+    """Dense measurement suite (~50 min). Every part: (settings, events[, tail seconds])."""
+    T = {}
+    def P(settings, events, tail=0.25):
+        st = dict(settings); st['_tail'] = tail; return (st, events)
+    def CC(t, n, v): return (t, [0xB0, n, v])
+    # --- oscillator
+    T['F_tuning'] = [P({'wave': 0}, N(0.05, n, 0.5)) for n in range(12, 109, 12)]
+    T['F_pw'] = [P({'wave': 2, 'pw': v}, N(0.05, 48, 0.5)) for v in list(range(0, 128, 8)) + [127]]
+    T['F_waves'] = [P({'wave': w}, N(0.05, n, 0.6)) for w in range(4) for n in (36, 60, 84)]
+    T['F_octave'] = [P({'octave': o}, N(0.05, 48, 0.5)) for o in range(-3, 4)]
+    # --- filter: every type x resonance x cutoff (saw C2)
+    cuts = [0, 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127]
+    for ft in range(3):
+        for r in (0, 16, 32, 48, 64, 80, 96, 112, 127):
+            T[f'F_filt_t{ft + 1}_r{r}'] = [P({'filterType': ft, 'cutoff': c, 'reso': r}, N(0.05, 36, 0.45), 0.1) for c in cuts]
+    # --- keyboard tracking / velocity on the filter
+    T['F_keytrack'] = [P({'filterType': 0, 'cutoff': c, 'reso': 64}, N(0.05, n, 0.5)) for c in (32, 64) for n in (24, 36, 48, 60, 72, 84)]
+    T['F_velfilt'] = [P({'filterType': 0, 'cutoff': 32, 'envMod': e}, N(0.05, 36, 0.5, v)) for e in (0, 96) for v in (16, 64, 127)]
+    # --- env mod: steady env = 1 (sustain 127, decay 0) on a cutoff x envMod grid; plus sustain level; plus decaying
+    T['F_envmod_grid'] = [P({'filterType': 0, 'cutoff': c, 'envMod': e, 'decay': 0, 'sustain': 127}, N(0.05, 36, 0.6))
+                          for c in (0, 8, 16, 32, 48, 64, 80, 96, 112) for e in (0, 16, 32, 48, 64, 80, 96, 112, 127)]
+    T['F_envmod_sus'] = [P({'filterType': 0, 'cutoff': 16, 'envMod': 127, 'decay': 0, 'sustain': sv}, N(0.05, 36, 0.6)) for sv in (0, 16, 32, 64, 96, 127)]
+    T['F_envmod_decay'] = [P({'filterType': 0, 'cutoff': c, 'envMod': e, 'decay': 90, 'sustain': 0}, N(0.05, 36, 2.0), 0.3)
+                           for c in (16, 64) for e in (64, 127)]
+    T['F_envmod_types'] = [P({'filterType': ft, 'cutoff': 32, 'envMod': e, 'decay': 0, 'sustain': 127}, N(0.05, 36, 0.6)) for ft in (1, 2) for e in (0, 64, 127)]
+    T['F_envmod_gate'] = [P({'filterType': 0, 'cutoff': 16, 'envMod': 127, 'decay': 90, 'sustain': 0, 'envMode': 1}, N(0.05, 36, 2.0), 0.3)]
+    T['F_envmod_attack'] = [P({'filterType': 0, 'cutoff': 16, 'envMod': 127, 'attack': 96, 'decay': 0, 'sustain': 127}, N(0.05, 36, 1.5))]
+    # --- filter LFO: square LFO gives two steady states -> exact +- offset
+    T['F_filtlfo'] = [P({'filterType': 0, 'cutoff': c, 'filterLfo': d, 'lfoWave': 1, 'lfoRate': 24}, N(0.05, 36, 3.0))
+                      for c in (32, 64, 96) for d in (16, 32, 64, 96, 127)]
+    # --- envelope grids (note lengths from the current model, generous)
+    def att_s(v): return [0.001, 0.018, 0.072, 0.255, 8.9][min(4, v // 32)] * (4 if v > 100 else 1)
+    T['F_attack'] = [P({'attack': v, 'decay': 0, 'sustain': 127}, N(0.05, 48, min(10.0, 0.4 + 1.3 * att_s(v) + (8 if v >= 112 else 0))))
+                     for v in list(range(0, 127, 8)) + [126]]
+    def tau(v): return 0.008 * 2 ** (v / 16)
+    T['F_decay'] = [P({'decay': v, 'sustain': 0}, N(0.05, 48, min(12.0, 0.3 + 7 * tau(v))), 0.2) for v in list(range(0, 127, 8)) + [126]]
+    T['F_release'] = [P({'release': v}, N(0.05, 48, 0.4), min(12.0, 0.3 + 7 * tau(v))) for v in list(range(0, 127, 8)) + [126]]
+    T['F_sustain'] = [P({'decay': 16, 'sustain': v}, N(0.05, 48, 0.8)) for v in list(range(0, 128, 8)) + [127]]
+    T['F_gate'] = [P({'envMode': 1, 'attack': 64, 'release': 64, 'sustain': sv}, N(0.05, 48, 0.6), 0.5) for sv in (0, 127)]
+    # --- LFO
+    def lfo_hz(v): return 0.12 * 2 ** (v / 16)
+    T['F_lforate'] = [P({'lfoPitch': 64, 'lfoRate': v}, N(0.05, 60, max(2.0, min(10.0, 4.0 / max(lfo_hz(v), 0.05))))) for v in range(0, 128, 8)] + \
+                     [P({'lfoPitch': 64, 'lfoRate': 127}, N(0.05, 60, 2.0))]
+    T['F_lfodepth'] = [P({'lfoPitch': v, 'lfoRate': 40}, N(0.05, 60, 2.0)) for v in list(range(0, 128, 8)) + [127]]
+    T['F_lfowaves'] = [P({'lfoPitch': 64, 'lfoRate': r, 'lfoWave': w}, N(0.05, 60, 3.0)) for r in (24, 48) for w in range(4)]
+    T['F_lfopwm'] = [P({'wave': 2, 'pw': p, 'lfoPwm': d, 'lfoRate': 24, 'lfoWave': 1}, N(0.05, 48, 3.0)) for p in (32, 64) for d in (16, 32, 64, 127)]
+    T['F_lforetrig'] = [P({'lfoPitch': 64, 'lfoRate': 16, 'lfoWave': 2}, N(0.05, 60, 0.6) + N(1.0, 60, 0.6) + N(1.95, 60, 0.6))]
+    # --- portamento: up and down, and with/without legato
+    T['F_porta'] = [P({'portaSw': 1, 'portaTime': v}, [(0.05, [0x90, 36, 100]), (1.2, [0x90, 60, 100]), (1.21, [0x80, 36, 0]),
+                                                       (4.2, [0x90, 36, 100]), (4.21, [0x80, 60, 0]), (7.2, [0x80, 36, 0])])
+                    for v in [1] + list(range(8, 127, 8)) + [126]]
+    T['F_porta_nonlegato'] = [P({'portaSw': 1, 'portaTime': 64}, N(0.05, 36, 0.8) + N(1.2, 60, 1.5))]
+    # --- note handling: legato retrigger, priority, hold pedal, velocity on amp
+    T['F_legato'] = [P({'decay': 64, 'sustain': 0}, [(0.05, [0x90, 48, 100]), (0.8, [0x90, 55, 100]), (1.6, [0x80, 55, 0]), (2.4, [0x80, 48, 0])], 0.5)]
+    T['F_priority'] = [P({}, [(0.05, [0x90, 48, 100]), (0.5, [0x90, 36, 100]), (1.0, [0x90, 60, 100]), (1.5, [0x80, 60, 0]), (2.0, [0x80, 36, 0]), (2.5, [0x80, 48, 0])], 0.5)]
+    T['F_hold'] = [P({'release': 32}, [CC(0.02, 64, 127), (0.05, [0x90, 48, 100]), (0.5, [0x80, 48, 0]), CC(1.5, 64, 0)], 1.0)]
+    T['F_velocity'] = [P({}, N(0.05, 48, 0.4, v)) for v in (1, 8, 16, 32, 48, 64, 80, 96, 112, 127)]
+    # --- relative CCs 71-77 and CC 1 / 5 (each reset with CC 121 after)
+    T['F_cc74'] = [P({'filterType': 0, 'cutoff': 64}, [CC(0.02, 74, v)] + N(0.05, 36, 0.5) + [CC(0.7, 74, 64)]) for v in (0, 16, 32, 48, 64, 80, 96, 112, 127)]
+    T['F_cc71'] = [P({'filterType': 0, 'cutoff': 48, 'reso': 64}, [CC(0.02, 71, v)] + N(0.05, 36, 0.5) + [CC(0.7, 71, 64)]) for v in (0, 32, 64, 96, 127)]
+    T['F_cc73'] = [P({'attack': 64, 'decay': 0, 'sustain': 127}, [CC(0.02, 73, v)] + N(0.05, 48, 1.0) + [CC(1.2, 73, 64)]) for v in (0, 32, 64, 96)]
+    T['F_cc75'] = [P({'decay': 64, 'sustain': 0}, [CC(0.02, 75, v)] + N(0.05, 48, 1.5) + [CC(1.7, 75, 64)]) for v in (32, 64, 96)]
+    T['F_cc72'] = [P({'release': 64}, [CC(0.02, 72, v)] + N(0.05, 48, 0.4), 2.0) for v in (32, 64, 96)]
+    T['F_cc72_reset'] = [P({}, [CC(0.02, 72, 64)] + N(0.05, 48, 0.2))]
+    T['F_cc76_77'] = [P({'lfoPitch': 32, 'lfoRate': 48}, [CC(0.02, n, v)] + N(0.05, 60, 2.0) + [CC(2.2, n, 64)]) for n in (76, 77) for v in (32, 96)]
+    T['F_cc1'] = [P({'lfoPitch': lp, 'lfoRate': 48}, [CC(0.02, 1, v)] + N(0.05, 60, 2.0) + [CC(2.2, 1, 0)]) for lp in (0, 64) for v in (32, 64, 127)]
+    T['F_cc5'] = [P({'portaSw': 1, 'portaTime': 1}, [CC(0.02, 5, v), (0.05, [0x90, 36, 100]), (0.8, [0x90, 60, 100]), (0.81, [0x80, 36, 0]), (2.8, [0x80, 60, 0]), CC(2.9, 5, 1)]) for v in (32, 64)]
+    # --- noise through the filter types
+    T['F_noise'] = [P({'wave': 3, 'filterType': ft, 'cutoff': c, 'reso': 64}, N(0.05, 60, 0.6)) for ft in (3, 0, 1, 2) for c in (32, 64, 96)]
+    # --- the unit's own 16 tones at C2, C3, C4 (full release tail)
+    try:
+        T['F_tones'] = [P({'_raw': t}, N(0.05, n, 1.5), 2.5) for t in sx.bulk_user_tones() for n in (36, 48, 60)]
+    except SystemExit:
+        pass
+    return T
+
+
 def pick_audio(name):
     import sounddevice as sd
     for i, d in enumerate(sd.query_devices()):
@@ -142,14 +220,20 @@ def cmd_run(a):
     orig = sx.latest_bulk_tone()
     L.out.send(mido.Message('control_change', control=121, value=0))
     try:
-        for name, parts in tests().items():
+        suite = tests_full() if a.suite == 'full' else tests()
+        t_start = time.time()
+        for name, parts in suite.items():
             if a.tests and not any(fnmatch.fnmatch(name, p) for p in a.tests):
                 continue
-            print(f'{name} ({len(parts)} parts)', flush=True)
+            print(f'{time.strftime("%H:%M:%S")} {name} ({len(parts)} parts)', flush=True)
+            L.out.send(mido.Message('control_change', control=121, value=0))
             audio, meta = [], []
             for settings, events in parts:
                 apply_tone(L, orig, mapping, settings)
-                dur = max(t for t, _ in events) + 1.0 + 12.0 * (settings.get('release', 0) / 126.0) ** 2
+                if '_tail' in settings:
+                    dur = max(t for t, _ in events) + settings['_tail']
+                else:
+                    dur = max(t for t, _ in events) + 1.0 + 12.0 * (settings.get('release', 0) / 126.0) ** 2
 
                 def play(ev=events):
                     t0 = time.perf_counter()
@@ -164,7 +248,7 @@ def cmd_run(a):
                     dec = {k: raw[v[0]] - v[1] for k, v in sx.TONE_GUESS.items()}
                     meta.append({'settings': dec, 'events': events, 'seconds': dur})
                 else:
-                    meta.append({'settings': {**BASE, **settings}, 'events': events, 'seconds': dur})
+                    meta.append({'settings': {**BASE, **{k: v for k, v in settings.items() if k != '_tail'}}, 'events': events, 'seconds': dur})
             sf.write(os.path.join(HERE, 'captures', f'{name}.wav'), np.concatenate(audio), SR, subtype='FLOAT')
             json.dump(meta, open(os.path.join(HERE, 'captures', f'{name}.json'), 'w'), indent=1)
     finally:
@@ -280,6 +364,7 @@ def main():
     ap.add_argument('--in', dest='inp', type=lambda s: [int(x) for x in s.split(',')], default=[5, 6],
                     help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
+    ap.add_argument('--suite', default='basic', choices=['basic', 'full'])
     a = ap.parse_args()
     {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest, 'autotest': cmd_autotest}[a.cmd](a)
 
