@@ -38,6 +38,7 @@ HardwareLink::HardwareLink(juce::AudioProcessorValueTreeState& state)
 	for (auto& d : dirty_) d = false;
 	outBuf_.ensureSize(8192);   // filled on the audio thread: no allocation there
 	rx_.reserve(1024);
+	loadLibrary();
 	startTimer(10);
 }
 
@@ -294,6 +295,32 @@ void HardwareLink::loadUnitPattern(int slot)
 	if (isOpen()) sendWholePattern();
 }
 
+
+juce::File HardwareLink::libraryFile()
+{
+	return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+		.getChildFile("Starsky Carr").getChildFile("A-01 Generator").getChildFile("unit_library.syx");
+}
+
+// Reload the 16 unit tones / patterns from the last bulk dump (only the user areas: the plugin's own tone and
+// pattern come from its saved state, not from here).
+void HardwareLink::loadLibrary()
+{
+	juce::MemoryBlock mb;
+	if (!libraryFile().loadFileAsData(mb)) return;
+	const auto* d = (const uint8*)mb.getData();
+	loadingLibrary_ = true;
+	for (size_t i = 0; i < mb.getSize();)
+	{
+		size_t j = i; while (j < mb.getSize() && d[j] != 0xF7) ++j;
+		if (j < mb.getSize()) injectSysex(d + i, (int)(j - i + 1));
+		i = j + 1;
+	}
+	handleReceived();
+	rxTotal_ = 0; rxTone_ = rxPattern_ = false; rxUserTones_ = rxUserPatterns_ = 0; rxDump_.reset();
+	loadingLibrary_ = false;
+}
+
 // ------------------------------------------------------------------ receive
 void HardwareLink::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m)
 {
@@ -327,7 +354,16 @@ void HardwareLink::handleReceived()
 				s << (s.isEmpty() ? "" : " + ") << nt << " unit tones + " << np << " unit patterns";
 			}
 			if (onStatus) onStatus("received " + (s.isEmpty() ? juce::String(rxTotal_) + " blocks" : s));
-			if ((rxUserTones_ || rxUserPatterns_) && onLibraryChanged) onLibraryChanged();
+			if (rxUserTones_ || rxUserPatterns_)
+			{
+				if (rxDump_.getSize() > 0)
+				{
+					libraryFile().getParentDirectory().createDirectory();
+					libraryFile().replaceWithData(rxDump_.getData(), rxDump_.getSize());
+				}
+				if (onLibraryChanged) onLibraryChanged();
+			}
+			rxDump_.reset();
 			rxTotal_ = 0; rxTone_ = rxPattern_ = false; rxUserTones_ = rxUserPatterns_ = 0;
 		}
 		return;
@@ -356,6 +392,7 @@ void HardwareLink::handleReceived()
 		}
 		else if ((addr & 0xFFF0FFFFu) == kUserTone)
 		{
+			if (!loadingLibrary_) rxDump_.append(d, (size_t)n);
 			const int slot = (int)((addr >> 16) & 0x0F);
 			auto& t = unitTones_[(size_t)slot];
 			for (int k = 0; k < len && k < (int)t.size(); ++k) t[(size_t)k] = data[k];
@@ -364,6 +401,7 @@ void HardwareLink::handleReceived()
 		}
 		else if ((addr & 0xFFF00000u) == kUserPattern)
 		{
+			if (!loadingLibrary_) rxDump_.append(d, (size_t)n);
 			const int slot = (int)((addr >> 16) & 0x0F);
 			storePatternBlock(unitPatterns_[(size_t)slot], addr & 0xFFFF, data, len);
 			rxUserPatterns_ = 1;

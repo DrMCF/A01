@@ -60,6 +60,7 @@ public:
 	static juce::MemoryBlock makeRq1(juce::uint8 dev, juce::uint32 addr, juce::uint32 size);
 	static juce::uint8 checksum(const juce::uint8* p, int n);
 	void injectSysex(const juce::uint8* data, int size);  // as if received from the unit
+	static juce::File libraryFile();                      // last bulk dump, reloaded at start-up
 	void processReceived() { handleReceived(); }           // test: run the receive step now
 	struct PatternRaw;
 	PatternRaw patternImageFromParams() const;
@@ -119,6 +120,9 @@ private:
 	int rxTotal_ = 0, rxQuiet_ = 0;
 	bool rxTone_ = false, rxPattern_ = false;
 	int rxUserTones_ = 0, rxUserPatterns_ = 0;
+	juce::MemoryBlock rxDump_;                           // user tone/pattern messages of the current dump, saved when it ends
+	bool loadingLibrary_ = false;
+	void loadLibrary();
 
 	bool wasPlaying_ = false;
 	double lastTick_ = -1;

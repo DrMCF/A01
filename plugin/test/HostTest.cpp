@@ -58,6 +58,14 @@ int main(int argc, char** argv)
 		// a unit tone loads into the parameters
 		proc.hardware.loadUnitTone(15);
 		expect("tone 16 wave (noise)", get("wave"), 3); expect("tone 16 filterLfo", get("filterLfo"), 0x7F);
+		// a fresh instance must list the unit tones from the saved library without a new dump
+		{
+			std::unique_ptr<juce::AudioProcessor> bp2(createPluginFilter());
+			auto n2 = dynamic_cast<A01Processor*>(bp2.get())->hardware.unitToneNames();
+			const bool ok = n2[3] == "Clean Sqr Lead" && n2[15] == "Noise Shower";
+			printf("  library after restart: %s (%s)\n", ok ? "ok" : "MISSING", HardwareLink::libraryFile().getFullPathName().toRawUTF8());
+			fails += ok ? 0 : 1;
+		}
 		printf("BULK %s\n", fails ? "FAILED" : "PASSED");
 		if (fails) return 1;
 	}
