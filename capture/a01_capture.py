@@ -196,9 +196,64 @@ def cmd_writetest(a):
         print('\nNo sound recorded for the note: check Synth Ctrl Src (ALL), SYNTH mode, A-01 volume, and Scarlett inputs 5/6.')
 
 
+def cmd_autotest(a):
+    """One run, no listening: holds a note on the A-01 and tries every way of changing its sound
+    (CC 74, single-byte SysEx, whole-tone SysEx, device 10H and 7FH), recording Scarlett inputs while it does.
+    Saves captures/autotest.wav + autotest.json (level and brightness per step)."""
+    import mido, soundfile as sf
+    L = sx.Link(a)
+    dev, d = pick_audio(a.audio)
+    tone = sx.latest_bulk_tone()
+    noise = list(tone); noise[0x10] = 3
+    dull = list(tone); dull[0x15] = 0; dull[0x18] = 0
+    def cc(n, v): L.out.send(mido.Message('control_change', channel=0, control=n, value=v))
+    def blk(dv, addr, data): L.send(sx.dt1(dv, addr, data))
+    steps = [
+        ('note only', lambda: None),
+        ('cc74 0', lambda: cc(74, 0)),
+        ('cc74 127', lambda: cc(74, 127)),
+        ('cc74 64', lambda: cc(74, 64)),
+        ('byte dev10 cutoff 0', lambda: blk(0x10, sx.TEMP_TONE + 0x15, [0])),
+        ('byte dev10 wave noise', lambda: blk(0x10, sx.TEMP_TONE + 0x10, [3])),
+        ('block dev10 original', lambda: blk(0x10, sx.TEMP_TONE, tone)),
+        ('block dev10 noise', lambda: blk(0x10, sx.TEMP_TONE, noise)),
+        ('block dev10 dull', lambda: blk(0x10, sx.TEMP_TONE, dull)),
+        ('block dev10 original', lambda: blk(0x10, sx.TEMP_TONE, tone)),
+        ('byte dev7F wave noise', lambda: blk(0x7F, sx.TEMP_TONE + 0x10, [3])),
+        ('block dev7F noise', lambda: blk(0x7F, sx.TEMP_TONE, noise)),
+        ('block dev7F original', lambda: blk(0x7F, sx.TEMP_TONE, tone)),
+    ]
+    seg = 1.0
+
+    def play():
+        t0 = time.perf_counter()
+        L.out.send(mido.Message('note_on', channel=0, note=48, velocity=110))
+        for i, (_, fn) in enumerate(steps):
+            while time.perf_counter() - t0 < 0.2 + i * seg:
+                time.sleep(0.001)
+            fn()
+        while time.perf_counter() - t0 < 0.2 + len(steps) * seg:
+            time.sleep(0.001)
+        L.out.send(mido.Message('note_off', channel=0, note=48))
+        cc(74, 64)
+    print('Running (about 15 s)...', flush=True)
+    x = record(dev, a.inp, 0.6 + len(steps) * seg, play)
+    os.makedirs(os.path.join(HERE, 'captures'), exist_ok=True)
+    sf.write(os.path.join(HERE, 'captures', 'autotest.wav'), x, SR, subtype='FLOAT')
+    mono = x.mean(axis=1)
+    res = []
+    for i, (name, _) in enumerate(steps):
+        y = mono[int((0.2 + i * seg + 0.3) * SR):int((0.2 + (i + 1) * seg) * SR)]
+        rms = float(np.sqrt(np.mean(y ** 2)) + 1e-12)
+        sp = np.abs(np.fft.rfft(y * np.hanning(len(y)))); f = np.fft.rfftfreq(len(y), 1 / SR)
+        res.append({'step': name, 'dbfs': round(20 * np.log10(rms), 1), 'brightness_hz': round(float((sp * f).sum() / (sp.sum() + 1e-12)))})
+    json.dump(res, open(os.path.join(HERE, 'captures', 'autotest.json'), 'w'), indent=1)
+    print('Done. Saved captures/autotest.json')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', choices=['list', 'level', 'run', 'writetest'])
+    ap.add_argument('cmd', choices=['list', 'level', 'run', 'writetest', 'autotest'])
     ap.add_argument('--port', default='A-01')
     ap.add_argument('--dev', type=lambda s: int(s, 0), default=0x10)
     ap.add_argument('--audio', default='Scarlett')
@@ -206,7 +261,7 @@ def main():
                     help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
     a = ap.parse_args()
-    {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest}[a.cmd](a)
+    {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest, 'autotest': cmd_autotest}[a.cmd](a)
 
 
 if __name__ == '__main__':

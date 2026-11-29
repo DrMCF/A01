@@ -332,16 +332,67 @@ def cmd_poke(a):
     print(f'wrote {pid} = {val} (byte {off:02X} = {val + bias})')
 
 
+def latest_bulk_tone():
+    """User tone 1 (40 bytes) from the newest bulk dump in dumps/, as a known-good template."""
+    import glob
+    files = sorted(glob.glob(os.path.join(DUMPS, 'bulk_*.syx')))
+    if not files:
+        sys.exit('No dumps/bulk_*.syx: run `bulk` first.')
+    d = open(files[-1], 'rb').read()
+    i = 0
+    while i < len(d):
+        j = d.index(0xF7, i)
+        p = parse_dt1(d[i + 1:j])
+        if p and p[0] == 0x01200000 and len(p[1]) == TONE_SIZE:
+            return list(p[1])
+        i = j + 1
+    sys.exit('No 40-byte user tone 1 in the dump.')
+
+
+def cmd_listen_test(a):
+    """Holds a note on the A-01 and tries each way of changing the sound. Listen and note which steps change it."""
+    import mido
+    L = Link(a)
+    tone = latest_bulk_tone()
+    ch = 0
+    def cc(n, v): L.out.send(mido.Message('control_change', channel=ch, control=n, value=v))
+    def block(addr, t): L.send(dt1(L.dev, addr, t)); time.sleep(0.05)
+    noise = list(tone); noise[0x10] = 3
+    dull = list(tone); dull[0x15] = 0; dull[0x18] = 0; dull[0x14] = 0
+    steps = [
+        ('CC 74 (cutoff) = 0      -> should go DULL', lambda: cc(74, 0)),
+        ('CC 74 (cutoff) = 127    -> should go BRIGHT', lambda: cc(74, 127)),
+        ('CC 74 = 64 (back to normal)', lambda: cc(74, 64)),
+        ('Whole tone block, wave = NOISE (temporary tone)', lambda: block(TEMP_TONE, noise)),
+        ('Whole tone block, original wave (temporary tone)', lambda: block(TEMP_TONE, tone)),
+        ('Whole tone block, cutoff 0 (temporary tone)', lambda: block(TEMP_TONE, dull)),
+        ('Single byte, wave = NOISE (device ID 7F)', lambda: L.send(dt1(0x7F, TEMP_TONE + 0x10, [3]))),
+        ('Whole tone block, original (device ID 7F)', lambda: L.send(dt1(0x7F, TEMP_TONE, tone))),
+    ]
+    print('Holding C3 on the A-01. Listen for a change at each step.\n')
+    L.out.send(mido.Message('note_on', channel=ch, note=48, velocity=110))
+    time.sleep(1.5)
+    try:
+        for k, (what, fn) in enumerate(steps, 1):
+            print(f'Step {k}: {what}', flush=True)
+            fn()
+            time.sleep(2.0)
+    finally:
+        L.out.send(mido.Message('note_off', channel=ch, note=48))
+        L.out.send(mido.Message('control_change', channel=ch, control=74, value=64))
+    print('\nWhich step numbers changed the sound?')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', choices=['list', 'monitor', 'probe', 'poke', 'dump-tone', 'verify-tone', 'learn-tone', 'bulk', 'learn-pattern'])
+    ap.add_argument('cmd', choices=['list', 'monitor', 'probe', 'poke', 'listen-test', 'dump-tone', 'verify-tone', 'learn-tone', 'bulk', 'learn-pattern'])
     ap.add_argument('args', nargs='*')
     ap.add_argument('--port', default='A-01')
     ap.add_argument('--dev', type=lambda s: int(s, 0), default=0x10)
     ap.add_argument('--only', nargs='*')
     ap.add_argument('--secs', type=float, default=20)
     a = ap.parse_args()
-    {'list': cmd_list, 'monitor': cmd_monitor, 'probe': cmd_probe, 'poke': cmd_poke, 'dump-tone': cmd_dump_tone, 'verify-tone': cmd_verify_tone,
+    {'list': cmd_list, 'monitor': cmd_monitor, 'probe': cmd_probe, 'poke': cmd_poke, 'listen-test': cmd_listen_test, 'dump-tone': cmd_dump_tone, 'verify-tone': cmd_verify_tone,
      'learn-tone': cmd_learn_tone, 'bulk': cmd_bulk, 'learn-pattern': cmd_learn_pattern}[a.cmd](a)
 
 
