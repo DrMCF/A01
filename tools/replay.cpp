@@ -86,7 +86,16 @@ int main(int argc, char** argv)
 				if (st == 0x90 && b[2] > 0) e.noteOn(b[1], b[2]);
 				else if (st == 0x80 || st == 0x90) e.noteOff(b[1]);
 				else if (st == 0xE0) e.pitchBend(b[1] | (b[2] << 7));
-				else if (st == 0xB0 && b[1] == 1) e.modWheel(b[2]);
+				else if (st == 0xB0)
+				{
+					const int cc = b[1], v = b[2];
+					if (cc == 1) e.modWheel(v);
+					else if (cc == 64) e.hold(v >= 64);
+					else if (cc == 5) { P.tone.portaTime = std::max(1, std::min(126, v)); e.setParams(P); }
+					else if (cc >= 71 && cc <= 77) e.controlOffset(cc, v);
+					else if (cc == 121) e.resetControllers();
+					else if (cc == 123) e.allNotesOff();
+				}
 				++k;
 			}
 			float l; e.render(&l, &r, 1); out.push_back(l);

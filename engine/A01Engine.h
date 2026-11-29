@@ -100,7 +100,7 @@ public:
 	void pitchBend(int value14);          // 0..16383
 	void modWheel(int v) { modWheel_ = v; }
 	void hold(bool on);
-	void controlOffset(int cc, int value); // CC 71-77: relative (64 = no change), as on the unit
+	void controlOffset(int cc, int value); // CC 71-77: absolute values for reso, release, attack, cutoff, decay, LFO rate, LFO depth
 	void resetControllers();
 	void allNotesOff();
 
@@ -136,27 +136,32 @@ private:
 	bool gate_ = false;
 	int velocity_ = 100;
 	float targetPitch_ = 60, pitch_ = 60;
+	bool havePitch_ = false;
 	float bend_ = 0;
 	int modWheel_ = 0;
-	int ccOfs_[8] = {};          // CC 71..77 offsets (-64..+63)
+	int ccAbs_[7] = { -1, -1, -1, -1, -1, -1, -1 };   // CC 71..77 values (-1 = use the tone)
+	int ccBase_[7] = {};                              // tone value when the CC arrived; editing the parameter drops the CC
+	int ccVal(int cc, int toneVal) const { const int i = cc - 71; return (ccAbs_[i] >= 0 && ccBase_[i] == toneVal) ? ccAbs_[i] : toneVal; }
 	int stepCutOfs_ = 0, stepResOfs_ = 0;
 	double phase_ = 0;           // oscillator phase 0..1
 	uint32_t noiseRng_ = 0x1234567u;
+	double noiseRate_ = 0; float nHpB_ = 0, nHpA_ = 0, nLpB_ = 0, nLpA_ = 0, nX1_ = 0, nH1_ = 0, nH2_ = 0, nL1_ = 0;
 
 	// envelope 0..1 (+ gate)
 	enum Stage { kIdle, kAttack, kDecay, kSustain, kRelease } stage_ = kIdle;
 	float env_ = 0, gateAmp_ = 0;
+	float cutGate_ = 1.f;   // mutes the output while the cutoff is below step 1
+	double dcRate_ = 0; float cplR_[3] = {}, cplX_[3] = {}, cplY_[3] = {};   // output coupling (2, 4, 2 Hz)
 
 	// LFO
 	double lfoPh_ = 0; float lfoOut_ = 0, rnd_ = 0; uint32_t rng_ = 22222;
 
 	// state-variable filter (TPT form)
-	float ic1_ = 0, ic2_ = 0;
+	float ic1_ = 0, ic2_ = 0, prevOsc_ = 0, oscZ1_ = 0, oscZ2_ = 0;
 	int ctrlDiv_ = 0;
 	float fcSmooth_ = 0;
 
 	// output
-	float dcX_ = 0, dcY_ = 0, dcCoef_ = 0;
 	std::array<int8_t, 512> scope_{}; int scopePos_ = 0; int scopeDiv_ = 0;
 
 	// sequencer

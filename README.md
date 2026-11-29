@@ -4,24 +4,26 @@ A software version of the 8-bit CPU synth ("Generator") and 16-step sequencer in
 
 The synth firmware is closed, so this is a behavioural model. It's written from the A-01 Owner's Manual and the Supplementary Manual (MIDI implementation and parameter address map), and gets tuned against a real unit with the scripts in `capture/`.
 
-## What is modelled (measured on a real A-01, 29 Nov 2026)
-Every constant in `engine/A01Engine.cpp` (namespace `m`) comes from recordings of the unit: `capture/a01_capture.py run`, analysed with `analysis/`. `a01_replay` re-renders any capture through the engine so the two can be compared (`analysis/compare.py`).
-- **OSC**: band-limited rising Saw, Square, Pulse with duty = (PW+1)/128 (PW 127 = silent), white Noise (not pitch-dependent). The A-01's synth is clean: no aliasing, despite the "8-bit" name.
-- **FIL**: one 2-pole state-variable filter. Type 1 = low-pass, Type 2 = band-pass (peak gain = Q), Type 3 = high-pass, Off. Cutoff 0 = closed; about 0.9 / 4.4 / 11.8 kHz at 16 / 64 / 127, and resonance pulls the top down (8 kHz at reso 127). Q 0.75 / 1.9 / ~16 at reso 0 / 64 / 127. Env Mod adds up to 47 cutoff steps; filter LFO +-22.
-- **ENV**: linear attack (1 ms / 18 ms / 72 ms / 0.26 s / 8.9 s at 0 / 32 / 64 / 96 / 126), exponential decay and release (time constant 127 ms at 64, x2 per 16 steps, 126 = never), linear sustain, gate mode instant. Level x (velocity-1)/126.
-- **LFO**: sine, square, falling saw, random. Rate 2 Hz at 32, 7.8 Hz at 64 (x2 per 16 steps, 0 = stopped); pitch depth +-0.99 st at 64 (x2 per 16 steps); LFO PWM 127 sweeps the full width. The mod wheel adds to LFO Mod (vibrato uses the same LFO); CC 76/77 offset rate/depth.
-- **Portamento**: exponential, time constant 58 ms at 32, x2 per 16 steps. Bend +-2.
-- Hardware vs emulation (mean difference): LP filter 1.2-1.8 dB, BP 1.9-3.3 dB, HP 2.9-3.2 dB (6.7 at max resonance), envelope times within a few %, LFO rate/depth within 1-4 %, sustain/velocity/PWM/wave levels within 0.2 dB.
+## What is modelled (measured on a real A-01, 67-test full suite, 29 Nov 2026)
+Every constant in `engine/A01Engine.cpp` (namespace `m`) comes from recordings of the unit: `capture/a01_capture.py run --suite full` (`FullCapture.command`), analysed with `analysis/`. `a01_replay` re-renders any capture through the engine so the two can be compared.
+- **OSC**: band-limited rising Saw, Square, Pulse with duty = (PW+1)/128; PW 127 is a closed pulse (no tone). The pulse keeps 0.77 of its DC offset, so note-ons on narrow pulses thump and LFO PWM pumps the low end, as on the unit; LFO PWM can close the pulse at both ends. Noise is white noise tilted by a 1-pole high-pass at 6.25 kHz and a 1-pole low-pass at 12 kHz. No aliasing on the unit despite the "8-bit" name. Output coupling: three 1-pole high-passes at 2, 4 and 2 Hz.
+- **FIL**: one 2-pole state-variable filter (4x oversampled). Type 1 = low-pass, 2 = band-pass (peak gain = Q), 3 = high-pass, Off. Measured cutoff table per type x 9 resonance values x 22 cutoffs. The unit works in whole cutoff steps: **step 0 is silence for every type**, also when Env Mod falls back to 0; the filter LFO alone never goes below step 1. Env Mod and Filter LFO depths = value / 4 steps (127 -> 31).
+- **ENV**: linear attack, exponential decay and release, from tables measured every 8 steps (attack to 90%: 6 ms at 32, 50 ms at 64, 0.23 s at 96, 8.8 s at 126; decay/release to -20 dB: 0.28 s at 64, 1.1 s at 96, 8 s at 120, 126 = never). The envelope cuts to silence below about -42 dB. Gate mode is 2 dB above full sustain. Level x (velocity-1)/126.
+- **LFO**: sine, square, falling saw, random; free-running (not reset by notes). Rate and depth tables every 8 steps. The mod wheel adds to LFO Mod.
+- **CCs**: 71 reso, 72 release, 73 attack, 74 cutoff, 75 decay, 76 LFO rate, 77 LFO depth all set the value **absolutely**; it holds until that parameter is edited or controllers are reset (CC 121). CC 5 = portamento time.
+- **Keyboard**: last-note priority; going back to a held note retriggers the envelope; portamento glides between detached notes too (from the last pitch). Portamento from a table measured every 8 steps (exponential glide). Hold pedal, bend +-2. No keyboard tracking, no velocity on the filter.
+- **Hardware vs emulation (full suite)**: envelopes, portamento, sustain, velocity, PW, waves, octave, porta, legato, priority, hold, CCs within 0.1-1 dB / a few %; filter grids 0.8-1.7 dB (3-6 dB at resonance 127, where the filter self-oscillates); noise within 1 dB per octave; the unit's own 16 tones within 0.9 dB per band and 0.5 dB in level. The unit is ~9 cents sharp; the emulation is at concert pitch (Master Tune).
+- Left out on purpose: at cutoff 0 the unit outputs a DC thump with no tone; the emulation is silent there.
 - **SEQ**: 16 steps with Off/On/Tie, key, gate, per-step cutoff/resonance offsets, velocity; steps, shuffle, scale, Off Step, 7 step orders; host sync or internal tempo.
 
 ## Hardware editor mode (A-01 on USB)
 The HARDWARE bar talks to the unit with Roland SysEx (model ID `00 00 00 1B`, device ID 10H by default):
 - **Port**: pick the A-01's USB MIDI port. The plugin then reads the tone the unit is playing.
 - **Send edits**: every tone edit is written to the unit's Temporary Tone (`00 20 00 xx`) as a one-byte DT1, sent every 10 ms from the UI thread.
-- **Get tone / Send tone**: RQ1 / DT1 of the whole 28H-byte temporary tone. The unit's tone name and any unmapped bytes are kept. Save on the unit by long-pressing a tone button.
+- **Send tone / Send pattern**: DT1 of the whole temporary tone or pattern. Save on the unit by long-pressing a tone button.
 - **Play notes**: forwards notes, bend and CCs, and lets the plugin's pattern play the unit. Step cutoff/resonance go out as relative CC 74/71, the same way the unit's own sequencer sends them.
 - **Send clock**: MIDI clock + Start/Stop from the DAW (set the unit's SYSTEM MIDI Clock to Auto).
-- **The tone byte map (`kToneMap` in `plugin/src/Params.h`) is a guess until `a01_sysex.py learn-tone` has been run on the unit.**
+- **Unit tones / Unit patterns**: read from the unit's Bulk Dump (MENU > Bulk Dump, the unit never answers RQ1), kept in a library that persists between sessions; load any one, or send it back.
 
 ## Measuring the unit (`capture/`)
 ```
@@ -33,17 +35,9 @@ python3 a01_sysex.py learn-tone      # guided: maps each control to its byte, pr
 python3 a01_sysex.py bulk            # records SYSTEM > Bulk Dump: every block address/size
 python3 a01_sysex.py learn-pattern   # guided: maps the pattern bytes
 python3 a01_capture.py level        # PHONES (stereo) -> Scarlett inputs 5+6
-python3 a01_capture.py run          # 32 audio tests -> captures/
+python3 a01_capture.py run                # basic audio tests -> captures/
+python3 a01_capture.py run --suite full   # 67-test measurement suite (~50 min)
 ```
-
-## Estimates to check against the unit
-These are the constants at the top of `engine/A01Engine.cpp`:
-- engine/DAC clock (31.25 kHz)
-- envelope, portamento and LFO time ranges; LFO depths; vibrato
-- cutoff range and curve, resonance, filter types 1-3, envelope mod range
-- PW range, saw direction, whether noise is pitch-clocked
-- velocity response (the Vel Sens knob), output level
-- sequencer shuffle range; whether step cutoff/resonance are offsets
 
 ## Build
 ```

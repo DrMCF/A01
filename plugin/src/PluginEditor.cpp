@@ -300,8 +300,8 @@ void A01Editor::resized()
 	placeChoice("wave", 22, top + 24, 96); toggles_["portaSw"]->b.setBounds(22, top + 70, 110, 24);
 	placeKnob("pw", 124, top + 24, 68); placeKnob("portaTime", 194, top + 24, 68); placeKnob("octave", 264, top + 24, 68);
 	section(350, top, 400, h1, "FIL");
-	placeChoice("filterType", 360, top + 24, 90);
-	placeKnob("cutoff", 456, top + 24); placeKnob("reso", 528, top + 24); placeKnob("envMod", 600, top + 24); placeKnob("filterLfo", 672, top + 24);
+	placeChoice("filterType", 358, top + 24, 110);   // wide enough for "Type 1 (LP)"
+	placeKnob("cutoff", 472, top + 24, 68); placeKnob("reso", 540, top + 24, 68); placeKnob("envMod", 608, top + 24, 68); placeKnob("filterLfo", 676, top + 24, 68);
 	section(758, top, 410, h1, "ENV");
 	placeChoice("envMode", 768, top + 24, 96);
 	placeKnob("attack", 872, top + 24); placeKnob("decay", 944, top + 24); placeKnob("sustain", 1016, top + 24); placeKnob("release", 1088, top + 24);
