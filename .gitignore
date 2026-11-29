@@ -1,5 +1,8 @@
-build/
-build-*/
-__pycache__/
+*.app
 *.wav
+__pycache__/
+build-*/
+build-config.log
+build.log
+build/
 capture/captures/
