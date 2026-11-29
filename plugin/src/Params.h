@@ -5,7 +5,7 @@
 
 namespace a01::ids {
 inline const juce::StringArray wave { "Saw", "Square", "PWM", "Noise" };
-inline const juce::StringArray filt { "Type 1", "Type 2", "Type 3", "Off" };
+inline const juce::StringArray filt { "Type 1 (LP)", "Type 2 (BP)", "Type 3 (HP)", "Off" };
 inline const juce::StringArray envMode { "Envelope", "Gate" };
 inline const juce::StringArray lfoWave { "Sine", "Square", "Saw", "Random" };
 inline const juce::StringArray stepSw { "Off", "On", "Tie" };
@@ -66,7 +66,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 	// system / plugin
 	n("masterTune", "Master Tune", -64, 63, 0);
 	n("bend", "Bend Range", 0, 12, 2);
-	n("velSens", "Velocity Sens", 0, 127, 64);
+	n("velSens", "Velocity Sens", 0, 127, 127);
 	l.add(std::make_unique<AudioParameterFloat>(ParameterID{ "outGain", 1 }, "Output", NormalisableRange<float>(-24.f, 6.f), -6.f,
 		AudioParameterFloatAttributes().withLabel("dB").withStringFromValueFunction([](float v, int) { return String(v, 1) + " dB"; })));
 
@@ -160,11 +160,11 @@ inline const std::vector<Preset>& factoryPresets()
 	static const std::vector<Preset> p = {
 		{ "Init", {} },
 		{ "Crunch Bass", { { "wave", 0 }, { "octave", -1 }, { "cutoff", 40 }, { "reso", 70 }, { "envMod", 70 }, { "decay", 50 }, { "sustain", 20 }, { "release", 20 } } },
-		{ "Bit Acid", { { "wave", 1 }, { "octave", -1 }, { "filterType", 2 }, { "cutoff", 28 }, { "reso", 112 }, { "envMod", 85 }, { "decay", 45 }, { "sustain", 0 }, { "portaSw", 1 }, { "portaTime", 25 } } },
+		{ "Bit Acid", { { "wave", 1 }, { "octave", -1 }, { "filterType", 0 }, { "cutoff", 28 }, { "reso", 112 }, { "envMod", 85 }, { "decay", 45 }, { "sustain", 0 }, { "portaSw", 1 }, { "portaTime", 25 } } },
 		{ "Wobble PWM", { { "wave", 2 }, { "pw", 40 }, { "lfoPwm", 90 }, { "lfoRate", 55 }, { "cutoff", 80 }, { "reso", 40 }, { "envMod", 20 } } },
 		{ "Chip Lead", { { "wave", 1 }, { "octave", 1 }, { "filterType", 3 }, { "lfoPitch", 18 }, { "lfoRate", 78 }, { "portaSw", 1 }, { "portaTime", 15 }, { "release", 25 } } },
-		{ "Slow Sweep Pad", { { "wave", 2 }, { "pw", 20 }, { "lfoPwm", 60 }, { "lfoRate", 35 }, { "filterType", 1 }, { "cutoff", 30 }, { "envMod", 70 }, { "attack", 85 }, { "decay", 95 }, { "sustain", 70 }, { "release", 85 } } },
-		{ "Noise Hat", { { "wave", 3 }, { "octave", 3 }, { "filterType", 3 }, { "decay", 30 }, { "sustain", 0 }, { "release", 25 } } },
+		{ "Slow Sweep Pad", { { "wave", 2 }, { "pw", 20 }, { "lfoPwm", 60 }, { "lfoRate", 35 }, { "filterType", 0 }, { "cutoff", 30 }, { "envMod", 70 }, { "attack", 85 }, { "decay", 95 }, { "sustain", 70 }, { "release", 85 } } },
+		{ "Noise Hat", { { "wave", 3 }, { "octave", 3 }, { "filterType", 2 }, { "cutoff", 90 }, { "decay", 30 }, { "sustain", 0 }, { "release", 25 } } },
 		{ "Random Bleeps", { { "wave", 1 }, { "lfoWave", 3 }, { "lfoRate", 85 }, { "filterLfo", 90 }, { "cutoff", 55 }, { "reso", 95 }, { "envMode", 1 } } },
 		{ "Zap Perc", { { "wave", 0 }, { "lfoWave", 2 }, { "lfoRate", 100 }, { "lfoPitch", 70 }, { "decay", 35 }, { "sustain", 0 }, { "cutoff", 70 } } },
 	};

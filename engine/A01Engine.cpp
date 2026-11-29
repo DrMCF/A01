@@ -5,43 +5,80 @@
 
 namespace a01 {
 
-// ------------------------------------------------------------------ voiced constants (check on the unit)
-namespace v {
-constexpr double kAttackMin = 0.0015, kAttackMax = 9.0;      // s, ENV attack 0 / 126 (linear ramp)
-constexpr double kDecayMin = 0.003, kDecayMax = 15.0;        // s to -40 dB, decay/release 0 / 126 (exponential)
-constexpr double kPortaMin = 0.002, kPortaMax = 3.0;         // s time constant, porta time 1 / 126
-constexpr double kLfoMin = 0.05, kLfoMax = 30.0;             // Hz, LFO rate 0 / 127
-constexpr double kLfoPitchMax = 12.0;                        // semitones at LFO Mod 127 (square law)
-constexpr double kLfoCutoffMax = 64.0;                       // cutoff units at FIL LFO Mod 127
-constexpr double kLfoPwmMax = 64.0;                          // PW units at LFO PWM 127
-constexpr double kCutLo = 30.0, kCutOctaves = 9.0;           // cutoff 0 = 30 Hz, 127 = 30 * 2^9 = 15.4 kHz
-constexpr double kEnvModMax = 127.0;                         // cutoff units added at env = 1, env mod 127
-constexpr double kMaxDuty = 0.47;                            // PWM: duty = 0.5 - kMaxDuty * pw/127
-constexpr double kNoiseClock = 32.0;                         // noise LFSR clocked at 32 x note frequency
-constexpr double kCoefSteps = 512.0;                         // filter coefficient resolution (9-bit)
-constexpr double kOutRc = 9000.0;                            // Hz, output stage low-pass
-constexpr double kVibRate = 5.5, kVibDepth = 0.6;            // mod wheel: Hz, semitones at 127
+// ------------------------------------------------------------------ measured on Starsky's A-01 (29 Nov 2026)
+namespace m {
+// filter cutoff (Hz) at cutoff value 0,16,...,112,127, fitted per resonance 0 / 64 / 127 (resonance pulls the
+// top of the range down, as in a digital SVF). Same scale for LP, BP and HP. 0 = fully closed.
+constexpr float kCutHz[3][9] = {
+	{ 0.f,  900.f, 1890.f, 3090.f, 4390.f, 5850.f, 7680.f, 9860.f, 11770.f },   // reso 0
+	{ 0.f,  950.f, 1965.f, 3000.f, 4030.f, 5180.f, 6410.f, 7730.f,  9080.f },   // reso 64
+	{ 0.f,  986.f, 1907.f, 2893.f, 3879.f, 4865.f, 5917.f, 6969.f,  7955.f },   // reso 127
+};
+// the high-pass (Type 3) runs lower at the top with no resonance, and has more Q (x1.5 at reso 0, x1.25 from 64)
+constexpr float kCutHzHP0[9] = { 0.f, 925.f, 1998.f, 3079.f, 4116.f, 5140.f, 6335.f, 7442.f, 8080.f };
+constexpr float kQ0 = 0.75f, kQa = 0.82f, kQp = 1.76f;     // Q = kQ0 / (1 - kQa*r/127)^kQp  (0.75 / 1.9 / ~16)
+constexpr float kEnvModMax = 47.f, kEnvModCurve = 0.6f;   // cutoff steps at env = 1: 47 * (envMod/127)^0.6
+constexpr float kFilterLfoMax = 22.f;                     // +- cutoff steps at filter LFO 127 (linear)
+constexpr float kLfoPwmMax = 0.52f;                       // PW steps per LFO PWM step (127 sweeps the full range)
+constexpr float kNoiseLevel = 0.37f;                      // white noise rms, relative to the square's level
+constexpr float kGateLevel = 1.25f;                       // gate mode is ~2 dB above full sustain
+// times (seconds) and rates at control value 0, 32, 64, 96 and the top of the range
+constexpr double kAttackS[5] = { 0.001, 0.018, 0.072, 0.255, 8.9 };    // linear ramp; top = 126
+constexpr double kTauS[5]    = { 0.008, 0.032, 0.127, 0.49, 1.0e9 };  // decay/release time constant; 126 = never
+constexpr double kLfoHz[5]   = { 0.0, 1.952, 7.83, 31.4, 120.0 };     // 0 = stopped; top = 127
+constexpr double kPortaTau32 = 0.058;                                 // porta time constant at 32, x2 per 16 steps
+constexpr double kLfoPitch64 = 0.99;                                  // +- semitones at LFO Mod 64, x2 per 16 steps
 }
 
 static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : (x > hi ? hi : x); }
-static inline int8_t to8(float x) { return (int8_t)clampi((int)std::lround(x * 127.f), -128, 127); }
+
+// log-domain interpolation through 5 points at 0, 32, 64, 96, top
+static double curve5(const double* pts, double v, double top, double shape = 1.0)
+{
+	const double xs[5] = { 0, 32, 64, 96, top };
+	v = std::clamp(v, 0.0, top);
+	int k = 0; while (k < 3 && v > xs[k + 1]) ++k;
+	const double t = std::pow((v - xs[k]) / (xs[k + 1] - xs[k]), shape);
+	const double a = std::max(pts[k], 1e-6), b = std::max(pts[k + 1], 1e-6);
+	return std::exp(std::log(a) + t * (std::log(b) - std::log(a)));
+}
+
+static float cutoffTable(const float* T, float c)
+{
+	if (c >= 112.f) return T[7] + (c - 112.f) / 15.f * (T[8] - T[7]);
+	const int k = (int)(c / 16.f); const float t = (c - 16.f * (float)k) / 16.f;
+	return T[k] + t * (T[k + 1] - T[k]);
+}
+
+static float cutoffHz(float c, float reso, bool hp)   // reso 0..127
+{
+	c = clampf(c, 0.f, 127.f); reso = clampf(reso, 0.f, 127.f);
+	const int k = reso < 64.f ? 0 : 1; const float t = (reso - 64.f * (float)k) / (k == 0 ? 64.f : 63.f);
+	const float a = cutoffTable(k == 0 && hp ? m::kCutHzHP0 : m::kCutHz[k], c), b = cutoffTable(m::kCutHz[k + 1], c);
+	return a + t * (b - a);
+}
+
+static inline float polyBlep(double t, double dt)
+{
+	if (t < dt) { t /= dt; return (float)(t + t - t * t - 1.0); }
+	if (t > 1.0 - dt) { t = (t - 1.0) / dt; return (float)(t * t + t + t + 1.0); }
+	return 0.f;
+}
 
 Engine::Engine() { held_.reserve(16); sustained_.reserve(16); seqEvents_.reserve(64); prepare(48000); }
 
 void Engine::prepare(double hostRate)
 {
 	hostRate_ = hostRate;
-	engStep_ = kEngineRate / hostRate;
-	rcCoef_ = (float)(1.0 - std::exp(-2.0 * M_PI * v::kOutRc / hostRate));
 	dcCoef_ = (float)std::exp(-2.0 * M_PI * 8.0 / hostRate);
 	reset();
 }
 
 void Engine::reset()
 {
-	held_.clear(); sustained_.clear(); gate_ = false; stage_ = kIdle; env_ = 0;
-	lp1_ = bp1_ = lp2_ = bp2_ = 0; dac_ = 0; zoh_ = rc_ = dcX_ = dcY_ = 0; engAcc_ = 1.0;
+	held_.clear(); sustained_.clear(); gate_ = false; stage_ = kIdle; env_ = 0; gateAmp_ = 0;
+	ic1_ = ic2_ = 0; dcX_ = dcY_ = 0; phase_ = 0;
 	seqRunning_ = prevRun_ = false; seqNote_ = -1; gateOffBeat_ = -1;
 	for (auto& o : ccOfs_) o = 0;
 }
@@ -107,18 +144,19 @@ void Engine::gateOff()
 	if (stage_ != kIdle) stage_ = kRelease;
 }
 
-// ------------------------------------------------------------------ engine tick (31.25 kHz)
-void Engine::tickEngine()
+// ------------------------------------------------------------------ voice (one host sample)
+float Engine::processSample()
 {
-	const double fs = kEngineRate;
+	const double fs = hostRate_;
 	const Tone& t = p_.tone;
 
-	// --- LFO
-	const double lfoHz = v::kLfoMin * std::pow(v::kLfoMax / v::kLfoMin, clampi(t.lfoRate, 0, 127) / 127.0);
+	// --- LFO (rate and depth from the measured curves; CC 1 / 76 / 77 act on this same LFO, as on the unit)
+	const int rateV = clampi(t.lfoRate + ccOfs_[76 - 71], 0, 127);
+	const double lfoHz = rateV == 0 ? 0.0 : curve5(m::kLfoHz, rateV, 127.0, 0.9);   // 0.9: measured 2.94 Hz at 40, 4.42 Hz at 50
 	lfoPh_ += lfoHz / fs;
 	if (lfoPh_ >= 1.0)
 	{
-		lfoPh_ -= 1.0;
+		lfoPh_ -= std::floor(lfoPh_);
 		rng_ = rng_ * 1664525u + 1013904223u;
 		rnd_ = (float)((rng_ >> 24) & 0xFF) / 127.5f - 1.f;
 	}
@@ -126,124 +164,101 @@ void Engine::tickEngine()
 	{
 		case kSine:      lfoOut_ = (float)std::sin(2.0 * M_PI * lfoPh_); break;
 		case kLfoSquare: lfoOut_ = lfoPh_ < 0.5 ? 1.f : -1.f; break;
-		case kLfoSaw:    lfoOut_ = 1.f - 2.f * (float)lfoPh_; break;    // voiced: falling ramp
+		case kLfoSaw:    lfoOut_ = 1.f - 2.f * (float)lfoPh_; break;   // falling (measured)
 		default:         lfoOut_ = rnd_; break;
 	}
-	// mod-wheel vibrato (CC 1; CC 76/77 = relative vibrato rate/depth)
-	float vib = 0;
-	if (modWheel_ > 0)
-	{
-		const double vr = v::kVibRate * std::pow(2.0, ccOfs_[76 - 71] / 32.0);
-		vibPh_ += vr / fs; if (vibPh_ >= 1.0) vibPh_ -= 1.0;
-		const double vd = v::kVibDepth * (1.0 + ccOfs_[77 - 71] / 64.0);
-		vib = (float)(std::sin(2.0 * M_PI * vibPh_) * vd * modWheel_ / 127.0);
-	}
 
-	// --- envelope
+	// --- envelope: linear attack, exponential decay/release, linear sustain level; gate mode = instant
 	const int att = clampi(t.attack + ccOfs_[73 - 71], 0, 126);
 	const int dec = clampi(t.decay + ccOfs_[75 - 71], 0, 126);
 	const int rel = clampi(t.release + ccOfs_[72 - 71], 0, 126);
-	auto expCoef = [&](int val) {
-		const double secs = v::kDecayMin * std::pow(v::kDecayMax / v::kDecayMin, val / 126.0);
-		return (float)(1.0 - std::exp(-4.6 / (secs * fs)));
-	};
 	const float sus = clampi(t.sustain, 0, 127) / 127.f;
+	auto coef = [&](int v) { return v >= 126 ? 0.f : (float)(1.0 - std::exp(-1.0 / (curve5(m::kTauS, v, 126.0) * fs))); };
 	switch (stage_)
 	{
 		case kAttack:
-		{
-			const double secs = v::kAttackMin * std::pow(v::kAttackMax / v::kAttackMin, att / 126.0);
-			env_ += (float)(1.0 / (secs * fs));
+			env_ += (float)(1.0 / (curve5(m::kAttackS, att, 126.0) * fs));
 			if (env_ >= 1.f) { env_ = 1.f; stage_ = kDecay; }
 			break;
-		}
 		case kDecay:
-			env_ += (sus - env_) * expCoef(dec);
-			if (std::abs(env_ - sus) < 1e-4f) { env_ = sus; stage_ = kSustain; }
+			env_ += (sus - env_) * coef(dec);
+			if (std::abs(env_ - sus) < 1e-5f) { env_ = sus; stage_ = kSustain; }
 			break;
 		case kSustain: env_ = sus; break;
 		case kRelease:
-			env_ -= env_ * expCoef(rel);
-			if (env_ < 1.f / 512.f) { env_ = 0; stage_ = kIdle; }
+			env_ -= env_ * coef(rel);
+			if (env_ < 1e-5f) { env_ = 0; stage_ = kIdle; }
 			break;
 		default: env_ = 0; break;
 	}
-	const int env8 = (int)(env_ * 255.f);                 // 8-bit envelope value
-	const int amp8 = t.envMode == kGate ? (gate_ ? 255 : 0) : env8;
+	gateAmp_ += ((gate_ ? m::kGateLevel : 0.f) - gateAmp_) * 0.02f;   // ~1 ms, avoids clicks
+	const float amp = t.envMode == kGate ? gateAmp_ : env_;
 
 	// --- pitch
 	if (t.portaSw)
 	{
-		const int pt = clampi(t.portaTime, 1, 126);
-		const double tau = v::kPortaMin * std::pow(v::kPortaMax / v::kPortaMin, (pt - 1) / 125.0);
+		const double tau = m::kPortaTau32 * std::pow(2.0, (clampi(t.portaTime, 1, 126) - 32) / 16.0);
 		pitch_ += (targetPitch_ - pitch_) * (float)(1.0 - std::exp(-1.0 / (tau * fs)));
 	}
 	else pitch_ = targetPitch_;
-	const double lfoSemis = v::kLfoPitchMax * std::pow(clampi(t.lfoPitch, 0, 127) / 127.0, 2.0) * lfoOut_;
-	const double semis = pitch_ - 69 + 12 * clampi(t.octave, -3, 3) + bend_ + lfoSemis + vib + p_.masterTune / 100.0;
-	const double hz = std::min(440.0 * std::pow(2.0, semis / 12.0), fs * 0.45);
-	const uint32_t inc = (uint32_t)(hz / fs * 4294967296.0);
+	const int lfoPitchV = clampi(t.lfoPitch + modWheel_ + ccOfs_[77 - 71], 0, 127);
+	const double depth = lfoPitchV == 0 ? 0.0 : m::kLfoPitch64 * std::pow(2.0, (lfoPitchV - 64) / 16.0);
+	const double semis = pitch_ - 69 + 12 * clampi(t.octave, -3, 3) + bend_ + depth * lfoOut_ + p_.masterTune / 100.0;
+	const double dt = std::min(440.0 * std::pow(2.0, semis / 12.0) / fs, 0.45);
 
-	// --- oscillator (8-bit values)
-	phase_ += inc;
-	int8_t osc;
+	// --- oscillator (band-limited)
+	phase_ += dt; if (phase_ >= 1.0) phase_ -= 1.0;
+	float osc;
 	switch (t.wave)
 	{
-		case kSaw: osc = (int8_t)((int)(phase_ >> 24) - 128); break;
-		case kSquare: osc = (phase_ < 0x80000000u) ? 127 : -128; break;
+		case kSaw: osc = (float)(2.0 * phase_ - 1.0) - polyBlep(phase_, dt); break;   // rising (measured)
+		case kSquare:
 		case kPwm:
 		{
-			const double pw = clampf((float)(t.pw + v::kLfoPwmMax * (t.lfoPwm / 127.0) * lfoOut_), 0.f, 127.f);
-			const double duty = 0.5 - v::kMaxDuty * pw / 127.0;
-			osc = (phase_ < (uint32_t)(duty * 4294967295.0)) ? 127 : -128;
+			float pw = (float)t.pw;
+			if (t.wave == kPwm) pw = clampf(pw + m::kLfoPwmMax * (float)t.lfoPwm * lfoOut_, 0.f, 127.f);
+			const double duty = t.wave == kSquare ? 0.5 : (pw + 1.0) / 128.0;      // measured: (PW+1)/128
+			if (duty >= 0.999) { osc = 0.f; break; }
+			osc = phase_ < duty ? 1.f : -1.f;
+			osc += polyBlep(phase_, dt);
+			double t2 = phase_ - duty; if (t2 < 0) t2 += 1.0;
+			osc -= polyBlep(t2, dt);
+			osc += (float)(1.0 - 2.0 * duty);      // remove DC so narrow pulses don't jump
 			break;
 		}
 		default:
-		{
-			const uint32_t before = noisePh_;
-			noisePh_ += (uint32_t)std::min(4294967295.0, (double)inc * v::kNoiseClock);
-			if (noisePh_ < before || inc * v::kNoiseClock >= 4294967295.0)
-				for (int k = 0; k < 8; ++k) { const uint16_t bit = (uint16_t)((lfsr_ ^ (lfsr_ >> 1)) & 1u); lfsr_ = (uint16_t)((lfsr_ >> 1) | (bit << 14)); }
-			noise_ = (int8_t)((lfsr_ & 0xFF) - 128);
-			osc = noise_;
-		}
+			noiseRng_ = noiseRng_ * 1664525u + 1013904223u;
+			osc = ((float)(noiseRng_ >> 8) / 8388608.f - 1.f) * 1.732f * m::kNoiseLevel;   // white, uniform
 	}
 
-	// --- filter
-	float x = osc / 128.f, y = x;
+	// --- state-variable filter: one 2-pole SVF, Type 1 = LP, Type 2 = BP, Type 3 = HP
+	float y = osc;
 	if (t.filterType != kFilterOff)
 	{
-		const double c = t.cutoff + ccOfs_[74 - 71] + stepCutOfs_ + v::kEnvModMax * (t.envMod / 127.0) * env_
-		               + v::kLfoCutoffMax * (t.filterLfo / 127.0) * lfoOut_;
-		const double fc = v::kCutLo * std::pow(2.0, clampf((float)c, 0.f, 127.f) / 127.0 * v::kCutOctaves);
-		// Chamberlin SVF, run twice per tick (stable up to ~fs/3); 9-bit coefficient
-		double f = 2.0 * std::sin(M_PI * std::min(fc, fs * 0.3) / (2.0 * fs));
-		f = std::max(1.0, std::round(f * v::kCoefSteps)) / v::kCoefSteps;
-		const float r = clampi(t.reso + ccOfs_[71 - 71] + stepResOfs_, 0, 127) / 127.f;
-		const float ff = (float)f;
-		auto section = [&](float in, float& lp, float& bp, float q, bool hard) {
-			for (int k = 0; k < 2; ++k)
-			{
-				lp += ff * bp;
-				const float hp = in - lp - q * bp;
-				bp += ff * hp;
-				if (hard) bp = clampf(bp, -1.f, 1.f);       // Type3: 8-bit saturating band state
-				else bp = clampf(bp, -4.f, 4.f);
-				lp = clampf(lp, -4.f, 4.f);
-			}
-			return lp;
-		};
-		if (t.filterType == kType1) y = section(x, lp1_, bp1_, 2.f - 1.96f * r, false);
-		else if (t.filterType == kType2) y = section(section(x, lp1_, bp1_, 1.4f, false), lp2_, bp2_, 2.f - 1.9f * r, false);
-		else y = section(x * 1.5f, lp1_, bp1_, 2.f - 1.99f * r, true);
+		const float envAmt = m::kEnvModMax * std::pow(clampi(t.envMod, 0, 127) / 127.f, m::kEnvModCurve) * env_;
+		const float lfoAmt = m::kFilterLfoMax * (clampi(t.filterLfo, 0, 127) / 127.f) * lfoOut_;
+		const float c = (float)(t.cutoff + ccOfs_[74 - 71] + stepCutOfs_) + envAmt + lfoAmt;
+		const int rv = clampi(t.reso + ccOfs_[71 - 71] + stepResOfs_, 0, 127);
+		const bool hp = t.filterType == kType3;
+		const float fc = std::min(cutoffHz(c, (float)rv, hp), (float)(fs * 0.45));
+		const float r = rv / 127.f;
+		const float q = m::kQ0 / std::pow(1.f - m::kQa * r, m::kQp) * (hp ? 1.5f - 0.25f * std::min(r * 2.f, 1.f) : 1.f);
+		const float g = (float)std::tan(M_PI * std::max(fc, 0.f) / fs), k = 1.f / q;
+		const float a1 = 1.f / (1.f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+		const float v3 = osc - ic2_, v1 = a1 * ic1_ + a2 * v3, v2 = ic2_ + a2 * ic1_ + a3 * v3;
+		ic1_ = 2.f * v1 - ic1_; ic2_ = 2.f * v2 - ic2_;
+		if (std::abs(ic1_) > 50.f || std::abs(ic2_) > 50.f) { ic1_ = clampf(ic1_, -50.f, 50.f); ic2_ = clampf(ic2_, -50.f, 50.f); }
+		if (t.filterType == kType1) y = v2;                        // low-pass
+		else if (t.filterType == kType2) y = v1;                   // band-pass, peak gain = Q (measured)
+		else y = osc - k * v1 - v2;                                // high-pass
+		if (std::abs(y) > 1.5f) y = std::copysign(1.5f + std::tanh(std::abs(y) - 1.5f), y);   // bound big resonant peaks only
 	}
-	const int filt8 = to8(clampf(y, -1.f, 1.f));
 
-	// --- VCA (8 x 8 bit), velocity
-	const float velScale = 1.f - (p_.velSens / 127.f) * (1.f - velocity_ / 127.f);
-	dac_ = (int8_t)clampi((int)std::lround(((filt8 * amp8) >> 8) * velScale), -128, 127);
-
-	if (++scopeDiv_ >= 2) { scopeDiv_ = 0; scope_[(size_t)scopePos_] = dac_; scopePos_ = (scopePos_ + 1) & 511; }
+	// --- VCA x velocity
+	const float velScale = 1.f - (p_.velSens / 127.f) * (1.f - (velocity_ - 1) / 126.f);   // measured: (vel-1)/126
+	const float out = y * amp * velScale;
+	if (++scopeDiv_ >= 2) { scopeDiv_ = 0; scope_[(size_t)scopePos_] = (int8_t)clampi((int)std::lround(out * 100.f), -127, 127); scopePos_ = (scopePos_ + 1) & 511; }
+	return out;
 }
 
 void Engine::copyScope(int8_t* dst, int n) const
@@ -364,18 +379,9 @@ void Engine::render(float* left, float* right, int numSamples)
 	{
 		evSample_ = i;
 		if (seqRunning_) seqProcessSample();
-		// box-filtered zero-order hold: average the DAC value over this host sample
-		double remaining = engStep_, acc = 0;
-		while (remaining > 1e-12)
-		{
-			const double take = std::min(remaining, engAcc_);
-			acc += dac_ * take; engAcc_ -= take; remaining -= take;
-			if (engAcc_ <= 1e-12) { tickEngine(); engAcc_ += 1.0; }
-		}
-		zoh_ = (float)(acc / engStep_) / 128.f;
-		rc_ += (zoh_ - rc_) * rcCoef_;                       // output RC
-		const float y = rc_ - dcX_ + dcCoef_ * dcY_;         // DC block
-		dcX_ = rc_; dcY_ = y;
+		const float x = processSample() * 0.5f;
+		const float y = x - dcX_ + dcCoef_ * dcY_;           // DC block
+		dcX_ = x; dcY_ = y;
 		left[i] = right[i] = y * gain;
 	}
 }

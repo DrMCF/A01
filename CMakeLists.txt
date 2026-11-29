@@ -17,6 +17,8 @@ endif()
 
 add_executable(a01_render tools/render.cpp)
 target_link_libraries(a01_render PRIVATE a01engine)
+add_executable(a01_replay tools/replay.cpp)
+target_link_libraries(a01_replay PRIVATE a01engine)
 
 # ---------------------------------------------------------------- plugin
 option(A01_BUILD_PLUGIN "Build the JUCE plugin" ON)

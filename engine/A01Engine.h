@@ -1,12 +1,12 @@
 // A01Engine.h  Behavioural model of the 8-bit CPU synth ("Generator") and 16-step sequencer in the Roland A-01.
 // Written from the A-01 Owner's Manual and the Supplementary Manual (MIDI implementation / address map).
-// The synth firmware is closed, so every time/range constant marked "voiced" in A01Engine.cpp is an
-// estimate to be checked against Starsky's unit (capture/a01_capture.py).
+// The synth firmware is closed; the constants in A01Engine.cpp were MEASURED on Starsky's unit on 29 Nov 2026
+// (capture/a01_capture.py run, analysed in analysis/).
 //
-// Signal path:
-//   8-bit oscillator (Saw / Square / PWM / Noise) -> 8-bit digital low-pass (Type1/2/3/Off, cutoff,
-//   resonance, env mod, LFO mod) -> digital VCA (ADSR or gate) -> 8-bit DAC at the engine clock
-//   (zero-order hold) -> output stage (RC low-pass, DC block).
+// Signal path (as measured): band-limited oscillator (rising Saw / Square / Pulse duty (PW+1)/128 / white Noise)
+//   -> one 2-pole state-variable filter whose output is LP (Type 1), BP (Type 2) or HP (Type 3), or bypass (Off)
+//   -> VCA (linear-attack / exponential-decay ADSR, or gate) x velocity -> DC block.
+// Most time/rate/depth controls double every 16 steps.
 // Plus: LFO (sine / square / saw / random) to pitch, cutoff and pulse width; portamento; octave -3..+3;
 // mod-wheel vibrato; 16-step sequencer (scale, shuffle, step order, per-step note/gate/cutoff/reso/velocity).
 // All tone values are in the hardware's own units (0-127 etc.) so they map 1:1 onto SysEx.
@@ -81,15 +81,13 @@ struct Params
 	float tempo = 120.f;    // System Tempo, 40-240
 	int masterTune = 0;     // -64..+63 (0.1 cent? voiced: cents)
 	int bendRange = 2;      // semitones
-	int velSens = 64;       // 0-127 (voiced: the unit's velocity response is not documented)
+	int velSens = 127;      // 0-127; the unit is fully velocity-sensitive (measured: level = velocity/127)
 	float outGainDb = -6.f;
 };
 
 class Engine
 {
 public:
-	static constexpr double kEngineRate = 31250.0;   // voiced: 8-bit DAC / synth tick rate
-
 	Engine();
 	void prepare(double hostRate);
 	void reset();
@@ -116,14 +114,13 @@ public:
 	void setEventOffset(int o) { evOffset_ = o; }
 	std::vector<SeqEvent>& seqEvents() { return seqEvents_; }
 
-	// for the editor's scope: the last 512 DAC values (like the unit's LFO "Zoom" waveform display)
+	// for the editor's scope: the last 512 output values (like the unit's LFO "Zoom" waveform display)
 	void copyScope(int8_t* dst, int n) const;
 
 private:
-	void tickEngine();
+	float processSample();
 	void startNote(int note, int vel, bool retrigger);
 	void gateOff();
-	void updateVoicePitchTarget();
 	// sequencer
 	void seqProcessSample();
 	int  orderedStep(long long k);
@@ -131,7 +128,7 @@ private:
 	bool stepPlays(int idx) const;
 
 	Params p_;
-	double hostRate_ = 48000, engStep_ = 0, engAcc_ = 1.0;
+	double hostRate_ = 48000;
 
 	// voice
 	std::vector<int> held_, sustained_;
@@ -143,24 +140,23 @@ private:
 	int modWheel_ = 0;
 	int ccOfs_[8] = {};          // CC 71..77 offsets (-64..+63)
 	int stepCutOfs_ = 0, stepResOfs_ = 0;
-	uint32_t phase_ = 0;
-	uint16_t lfsr_ = 0x7FFF;
-	int8_t noise_ = 0;
-	uint32_t noisePh_ = 0;
+	double phase_ = 0;           // oscillator phase 0..1
+	uint32_t noiseRng_ = 0x1234567u;
 
-	// envelope (0..1, quantised to 8 bits on the way out)
+	// envelope 0..1 (+ gate)
 	enum Stage { kIdle, kAttack, kDecay, kSustain, kRelease } stage_ = kIdle;
-	float env_ = 0;
+	float env_ = 0, gateAmp_ = 0;
 
-	// LFO + vibrato
-	double lfoPh_ = 0, vibPh_ = 0; float lfoOut_ = 0, rnd_ = 0; uint32_t rng_ = 22222;
+	// LFO
+	double lfoPh_ = 0; float lfoOut_ = 0, rnd_ = 0; uint32_t rng_ = 22222;
 
-	// filter (two Chamberlin sections, 8-bit-ish state)
-	float lp1_ = 0, bp1_ = 0, lp2_ = 0, bp2_ = 0;
+	// state-variable filter (TPT form)
+	float ic1_ = 0, ic2_ = 0;
+	int ctrlDiv_ = 0;
+	float fcSmooth_ = 0;
 
-	// DAC + output
-	int8_t dac_ = 0;
-	float zoh_ = 0, rc_ = 0, rcCoef_ = 0, dcX_ = 0, dcY_ = 0, dcCoef_ = 0, outGain_ = 0.5f;
+	// output
+	float dcX_ = 0, dcY_ = 0, dcCoef_ = 0;
 	std::array<int8_t, 512> scope_{}; int scopePos_ = 0; int scopeDiv_ = 0;
 
 	// sequencer

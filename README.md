@@ -4,15 +4,15 @@ A software version of the 8-bit CPU synth ("Generator") and 16-step sequencer in
 
 The synth firmware is closed, so this is a behavioural model. It's written from the A-01 Owner's Manual and the Supplementary Manual (MIDI implementation and parameter address map), and gets tuned against a real unit with the scripts in `capture/`.
 
-## What is modelled
-- **OSC**: Saw, Square, PWM, Noise (8-bit, naive, aliasing on purpose). PW, Portamento on/off, Portamento Time, Octave -3 to +3.
-- **FIL**: Type 1 / Type 2 / Type 3 / Off, Cutoff, Resonance, Envelope Mod, LFO Mod. The filter is digital, with coarse coefficients and an 8-bit output. Type 1 = 2-pole, Type 2 = 4-pole, Type 3 = 2-pole with a saturating band state. Which type is which is **a guess until measured**.
-- **ENV**: Envelope or Gate. Attack/Decay/Sustain/Release with an 8-bit envelope value. The envelope drives both the VCA and the filter.
-- **LFO**: Sine, Square, Saw, Random. LFO Mod (pitch), Rate, LFO PWM.
-- **VCA → 8-bit DAC** at the engine clock (31.25 kHz, voiced), box-filtered zero-order hold, output RC and DC block.
-- **MIDI** as on the unit: note on/off, velocity, pitch bend, CC 1 (vibrato), CC 5 (portamento time), CC 64 (hold), CC 71-77 **relative** (64 = the tone's value: resonance, release, attack, cutoff, decay, vibrato rate, vibrato depth), CC 120/121/123.
-- **SEQ**: 16 steps with Off/On/Tie switch, key, gate (10-90 %), per-step cutoff and resonance offsets, and velocity. Steps 1-16, shuffle, scale ([32] [16] [16T] [8T]), Off Step (Rest/Skip), and the 7 step orders (Normal, Even/Odd, Odd only, Even only, Odd > Even, Even > Odd, Random). Host sync or internal tempo (40-240).
-- A display shows the 8-bit output waveform, like the unit's LCD.
+## What is modelled (measured on a real A-01, 29 Nov 2026)
+Every constant in `engine/A01Engine.cpp` (namespace `m`) comes from recordings of the unit: `capture/a01_capture.py run`, analysed with `analysis/`. `a01_replay` re-renders any capture through the engine so the two can be compared (`analysis/compare.py`).
+- **OSC**: band-limited rising Saw, Square, Pulse with duty = (PW+1)/128 (PW 127 = silent), white Noise (not pitch-dependent). The A-01's synth is clean: no aliasing, despite the "8-bit" name.
+- **FIL**: one 2-pole state-variable filter. Type 1 = low-pass, Type 2 = band-pass (peak gain = Q), Type 3 = high-pass, Off. Cutoff 0 = closed; about 0.9 / 4.4 / 11.8 kHz at 16 / 64 / 127, and resonance pulls the top down (8 kHz at reso 127). Q 0.75 / 1.9 / ~16 at reso 0 / 64 / 127. Env Mod adds up to 47 cutoff steps; filter LFO +-22.
+- **ENV**: linear attack (1 ms / 18 ms / 72 ms / 0.26 s / 8.9 s at 0 / 32 / 64 / 96 / 126), exponential decay and release (time constant 127 ms at 64, x2 per 16 steps, 126 = never), linear sustain, gate mode instant. Level x (velocity-1)/126.
+- **LFO**: sine, square, falling saw, random. Rate 2 Hz at 32, 7.8 Hz at 64 (x2 per 16 steps, 0 = stopped); pitch depth +-0.99 st at 64 (x2 per 16 steps); LFO PWM 127 sweeps the full width. The mod wheel adds to LFO Mod (vibrato uses the same LFO); CC 76/77 offset rate/depth.
+- **Portamento**: exponential, time constant 58 ms at 32, x2 per 16 steps. Bend +-2.
+- Hardware vs emulation (mean difference): LP filter 1.2-1.8 dB, BP 1.9-3.3 dB, HP 2.9-3.2 dB (6.7 at max resonance), envelope times within a few %, LFO rate/depth within 1-4 %, sustain/velocity/PWM/wave levels within 0.2 dB.
+- **SEQ**: 16 steps with Off/On/Tie, key, gate, per-step cutoff/resonance offsets, velocity; steps, shuffle, scale, Off Step, 7 step orders; host sync or internal tempo.
 
 ## Hardware editor mode (A-01 on USB)
 The HARDWARE bar talks to the unit with Roland SysEx (model ID `00 00 00 1B`, device ID 10H by default):
