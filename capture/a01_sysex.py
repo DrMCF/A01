@@ -349,6 +349,24 @@ def latest_bulk_tone():
     sys.exit('No 40-byte user tone 1 in the dump.')
 
 
+def bulk_user_tones():
+    """All 16 user tones (40 bytes each) from the newest bulk dump in dumps/."""
+    import glob
+    files = sorted(glob.glob(os.path.join(DUMPS, 'bulk_*.syx')))
+    if not files:
+        sys.exit('No dumps/bulk_*.syx: run `bulk` first.')
+    d = open(files[-1], 'rb').read()
+    tones = {}
+    i = 0
+    while i < len(d):
+        j = d.index(0xF7, i)
+        p = parse_dt1(d[i + 1:j])
+        if p and (p[0] & 0xFFF0FFFF) == 0x01200000 and len(p[1]) == TONE_SIZE:
+            tones[(p[0] >> 16) & 0x0F] = list(p[1])
+        i = j + 1
+    return [tones[k] for k in sorted(tones)]
+
+
 def cmd_listen_test(a):
     """Holds a note on the A-01 and tries each way of changing the sound. Listen and note which steps change it."""
     import mido

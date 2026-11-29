@@ -65,6 +65,16 @@ def tests():
     T['octave'] = [({'octave': o}, N(0.05, 48, 0.6)) for o in range(-3, 4)]
     T['velocity'] = [({}, N(0.05, 48, 0.5, v)) for v in (1, 32, 64, 100, 127)]
     T['bend'] = [({}, [(0.05, [0x90, 60, 100]), (0.6, [0xE0, 0x7F, 0x7F]), (1.2, [0xE0, 0x00, 0x00]), (1.8, [0xE0, 0x00, 0x40]), (2.3, [0x80, 60, 0])])]
+    # filter envelope at several cutoffs: decaying env (sustain 0) and steady env = 1 (sustain 127, decay 0)
+    T['envgrid'] = [({'filterType': 0, 'cutoff': c, 'envMod': e, 'attack': 0, 'decay': 90, 'sustain': 0}, N(0.05, 36, 2.0))
+                    for c in (16, 48, 80) for e in (0, 64, 127)]
+    T['envgrid_s'] = [({'filterType': 0, 'cutoff': c, 'envMod': e, 'attack': 0, 'decay': 0, 'sustain': 127}, N(0.05, 36, 1.2))
+                      for c in (0, 16, 48, 80) for e in (32, 64, 127)]
+    # the unit's own 16 tones (from the last bulk dump), one C3 note each
+    try:
+        T['tones'] = [({'_raw': t}, N(0.05, 48, 1.5)) for t in sx.bulk_user_tones()]
+    except SystemExit:
+        pass
     T['modwheel'] = [({}, [(0.05, [0x90, 60, 100]), (0.6, [0xB0, 1, 127]), (3.0, [0xB0, 1, 0]), (3.3, [0x80, 60, 0])])]
     return T
 
@@ -94,6 +104,10 @@ def cmd_list(a):
 
 
 def apply_tone(L, tmpl, mapping, settings):
+    if '_raw' in settings:
+        L.write(sx.TEMP_TONE, list(settings['_raw'])[:sx.TONE_SIZE])
+        time.sleep(0.15)
+        return settings['_raw']
     t = list(tmpl)
     for pid, v in {**BASE, **settings}.items():
         m = mapping.get(pid)
@@ -145,7 +159,12 @@ def cmd_run(a):
                         L.out.send(mido.Message.from_bytes(msg))
                 x = record(dev, a.inp, dur, play)
                 audio.append(x); audio.append(np.zeros((int(0.1 * SR), x.shape[1]), np.float32))
-                meta.append({'settings': {**BASE, **settings}, 'events': events, 'seconds': dur})
+                if '_raw' in settings:
+                    raw = settings['_raw']
+                    dec = {k: raw[v[0]] - v[1] for k, v in sx.TONE_GUESS.items()}
+                    meta.append({'settings': dec, 'events': events, 'seconds': dur})
+                else:
+                    meta.append({'settings': {**BASE, **settings}, 'events': events, 'seconds': dur})
             sf.write(os.path.join(HERE, 'captures', f'{name}.wav'), np.concatenate(audio), SR, subtype='FLOAT')
             json.dump(meta, open(os.path.join(HERE, 'captures', f'{name}.json'), 'w'), indent=1)
     finally:
