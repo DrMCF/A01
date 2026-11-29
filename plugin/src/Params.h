@@ -77,7 +77,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 		c(ids::step(i, "sw"), p + "Switch", ids::stepSw, kStepOn);
 		l.add(std::make_unique<AudioParameterInt>(ParameterID{ ids::step(i, "note"), 1 }, p + "Key", 0, 127, defNotes[i], AudioParameterIntAttributes()
 			.withStringFromValueFunction([](int v, int) { return ids::noteName(v); })));
-		n(ids::step(i, "gate"), p + "Gate", 10, 90, 50);
+		n(ids::step(i, "gate"), p + "Gate", 1, 100, 50);   // the unit stores 1-100 (factory pattern uses 30-98)
 		n(ids::step(i, "cut"), p + "Cutoff", -64, 63, 0);
 		n(ids::step(i, "res"), p + "Resonance", -64, 63, 0);
 		n(ids::step(i, "vel"), p + "Velocity", 1, 127, 100);
@@ -129,9 +129,10 @@ constexpr uint32_t kTempTone = 0x00200000, kToneSize = 0x28, kTempPattern = 0x00
 // Tone parameter offsets inside the 28H-byte tone block (bytes 00-0F = name, 16 ASCII chars; 23-27 unused).
 // Decoded 28 Nov 2026 from a bulk dump of Starsky's A-01 (the 16 factory tones: wave byte matches every tone name,
 // LFO PWM is only set on PWM tones, A/D/R never exceed 126, octave sits at 62-66 = -2..+2).
-// Not yet confirmed by writing to the unit (DT1), hence kToneMapVerified = false.
+// Confirmed 29 Nov 2026 by writing to the unit: single-byte DT1 to cutoff (15) and wave (10) and whole-block DT1
+// changed the sound as expected (capture/a01_capture.py autotest).
 struct ToneField { const char* id; int offset; int bias; };   // stored = value + bias
-constexpr bool kToneMapVerified = false;
+constexpr bool kToneMapVerified = true;
 inline constexpr ToneField kToneMap[] = {
 	{ "wave", 0x10, 0 },      { "pw", 0x11, 0 },        { "lfoPitch", 0x12, 0 },  { "lfoPwm", 0x13, 0 },
 	{ "filterType", 0x14, 0 },{ "cutoff", 0x15, 0 },    { "reso", 0x16, 0 },      { "filterLfo", 0x17, 0 }, { "envMod", 0x18, 0 },
@@ -140,7 +141,8 @@ inline constexpr ToneField kToneMap[] = {
 	{ "portaSw", 0x20, 0 },   { "portaTime", 0x21, 0 }, { "octave", 0x22, 64 },
 };
 
-// Pattern block layout (Temporary Pattern 00 40 xx xx, User Pattern n 01 4n xx xx), from the bulk dump:
+// Pattern block layout (Temporary Pattern 00 40 xx xx, User Pattern n 01 4n xx xx), from the bulk dump.
+// Implemented in HardwareLink (send + receive); scale stored as 0 8T, 1 16T, 2 16, 3 32 (factory = 2).
 //   +00 00 (4)  common: scale?, last step (0-15), off step?, ?
 //   +10 00 (16) step switch, one byte per step (01 on, 02 seen: tie?)
 //   +11 00 (32) step note, two nibbles per step (hi, lo)
@@ -149,7 +151,7 @@ inline constexpr ToneField kToneMap[] = {
 //   +14 00 (32) step cutoff, two nibbles per step (0F 0F = no change)
 //   +15 00 (32) step resonance, two nibbles per step (0F 0F = no change)
 //   +20 00 (16) pattern name
-// To be confirmed with learn-pattern before the plugin sends patterns.
+// Shuffle and step order are not in these blocks (plugin-only for now).
 
 // Factory presets: original patches for this emulation (not Roland's factory tones).
 struct Preset { const char* name; std::vector<std::pair<const char*, float>> values; };

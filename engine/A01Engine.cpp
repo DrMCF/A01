@@ -307,7 +307,7 @@ void Engine::seqTrigger(long long k)
 	if (legato) { targetPitch_ = (float)seqNote_; if (!p_.tone.portaSw) pitch_ = targetPitch_; }
 	else startNote(seqNote_, clampi(s.velocity, 1, 127), true);
 	gate_ = true;
-	gateOffBeat_ = nextTie ? -1 : beat_ + L * clampi(s.gate, 10, 90) / 100.0;
+	gateOffBeat_ = nextTie ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;
 	const int at = evOffset_ + evSample_;
 	if (prev >= 0 && (!legato || prev != seqNote_)) seqEvents_.push_back({ at, false, prev, 0, 0, 0, legato });
 	if (!legato || prev != seqNote_) seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, legato });

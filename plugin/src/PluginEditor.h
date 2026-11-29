@@ -48,7 +48,9 @@ private:
 
 	juce::ComboBox hwDevice_, hwChannel_, hwDevId_;
 	juce::ToggleButton hwSend_{ "Send edits" }, hwNotes_{ "Play notes" }, hwClock_{ "Send clock" };
-	juce::TextButton hwGet_{ "Get tone" }, hwPut_{ "Send tone" };
+	juce::TextButton hwPut_{ "Send tone" }, hwPutPat_{ "Send pattern" };
+	juce::ComboBox hwTones_, hwPatterns_;
+	void refreshLibrary();
 	juce::Label hwStatus_;
 	juce::Array<juce::MidiDeviceInfo> hwDevices_;
 	juce::String statusText_;

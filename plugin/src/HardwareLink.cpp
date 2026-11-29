@@ -5,16 +5,39 @@
 using juce::uint8;
 using juce::uint32;
 
+namespace {
+// pattern sub-blocks (offset from the pattern base, e.g. 00 40 00 00)
+constexpr uint32 kPatCommon = 0x0000, kPatSw = 0x1000, kPatNote = 0x1100, kPatVel = 0x1200, kPatGate = 0x1300,
+                 kPatCut = 0x1400, kPatRes = 0x1500, kPatName = 0x2000;
+constexpr uint32 kUserTone = 0x01200000, kUserPattern = 0x01400000;   // + n * 0x10000
+
+const char* kStepFields[] = { "sw", "note", "gate", "cut", "res", "vel" };
+const char* kPatternFields[] = { "lastStep", "scale", "offStep" };
+
+bool isPatternParam(const juce::String& id)
+{
+	if (id.startsWithChar('s') && juce::CharacterFunctions::isDigit(id[1])) return true;
+	for (auto* f : kPatternFields) if (id == f) return true;
+	return false;
+}
+
+juce::String nameOf(const uint8* p, int n)
+{
+	juce::String s;
+	for (int i = 0; i < n; ++i) s += (p[i] >= 32 && p[i] < 127) ? (juce::juce_wchar)p[i] : (juce::juce_wchar)' ';
+	return s.trimEnd();
+}
+}
+
 HardwareLink::HardwareLink(juce::AudioProcessorValueTreeState& state)
 	: state_(state), dirty_(std::size(a01::kToneMap))
 {
-	for (const auto& f : a01::kToneMap)
-	{
-		fieldParam_.push_back(state_.getParameter(f.id));
-		state_.addParameterListener(f.id, this);
-	}
+	for (const auto& f : a01::kToneMap) fieldParam_.push_back(state_.getParameter(f.id));
+	for (auto* p : state_.processor.getParameters())
+		if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(p)) state_.addParameterListener(r->getParameterID(), this);
 	for (auto& d : dirty_) d = false;
 	outBuf_.ensureSize(8192);   // filled on the audio thread: no allocation there
+	rx_.reserve(1024);
 	startTimer(10);
 }
 
@@ -22,7 +45,8 @@ HardwareLink::~HardwareLink()
 {
 	stopTimer();
 	{ const juce::ScopedLock sl(deviceLock_); if (in_) in_->stop(); in_.reset(); }
-	for (const auto& f : a01::kToneMap) state_.removeParameterListener(f.id, this);
+	for (auto* p : state_.processor.getParameters())
+		if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(p)) state_.removeParameterListener(r->getParameterID(), this);
 }
 
 // ------------------------------------------------------------------ SysEx helpers
@@ -86,12 +110,9 @@ void HardwareLink::send(const juce::MidiMessage& m)
 	if (out_) out_->sendMessageNow(m);
 }
 
-void HardwareLink::sendSysex(const juce::MemoryBlock& b)
-{
-	send(juce::MidiMessage(b.getData(), (int)b.getSize()));
-}
+void HardwareLink::queueSysex(const juce::MemoryBlock& b) { tx_.push_back(b); }
 
-// ------------------------------------------------------------------ tone
+// ------------------------------------------------------------------ parameters
 int HardwareLink::storedValue(int i) const
 {
 	auto* p = fieldParam_[(size_t)i];
@@ -100,52 +121,254 @@ int HardwareLink::storedValue(int i) const
 	return juce::jlimit(0, 127, v + a01::kToneMap[i].bias);
 }
 
+void HardwareLink::setParam(const juce::String& id, float v)
+{
+	if (auto* p = state_.getParameter(id))
+	{
+		const auto& r = p->getNormalisableRange();
+		p->setValueNotifyingHost(p->convertTo0to1(juce::jlimit(r.start, r.end, v)));
+	}
+}
+
+int HardwareLink::paramInt(const juce::String& id) const
+{
+	auto* p = state_.getParameter(id);
+	return p ? juce::roundToInt(p->convertFrom0to1(p->getValue())) : 0;
+}
+
 void HardwareLink::parameterChanged(const juce::String& id, float)
 {
 	if (!sendChanges_ || applying_) return;
 	for (size_t i = 0; i < std::size(a01::kToneMap); ++i)
-		if (id == a01::kToneMap[i].id) dirty_[i] = true;   // sent by the timer, latest value wins
+		if (id == a01::kToneMap[i].id) { dirty_[i] = true; return; }   // sent by the timer, latest value wins
+	if (isPatternParam(id)) patternDirty_ = true;
 }
 
+// ------------------------------------------------------------------ tone
 void HardwareLink::sendWholeTone()
 {
-	std::array<uint8, 0x28> raw = toneRawValid_ ? toneRaw_ : std::array<uint8, 0x28>{};
-	if (!toneRawValid_) { const char* nm = "A-01 Plugin     "; for (int i = 0; i < 16; ++i) raw[(size_t)i] = (uint8)nm[i]; }
+	std::array<uint8, 0x28> raw = toneRaw_;
+	if (!toneRawValid_) { raw.fill(0); const char* nm = "A-01 Plugin     "; for (int i = 0; i < 16; ++i) raw[(size_t)i] = (uint8)nm[i]; }
 	for (int i = 0; i < (int)std::size(a01::kToneMap); ++i)
 		raw[(size_t)a01::kToneMap[i].offset] = (uint8)storedValue(i);
-	sendSysex(makeDt1(devId_, a01::kTempTone, raw.data(), (int)raw.size()));
-}
-
-void HardwareLink::requestTone()
-{
-	sendSysex(makeRq1(devId_, a01::kTempTone, a01::kToneSize));
-	if (onStatus) onStatus(hasInput() ? "tone requested..." : "no MIDI input from the unit");
+	for (auto& d : dirty_) d = false;
+	queueSysex(makeDt1(devId_, a01::kTempTone, raw.data(), (int)raw.size()));
 }
 
 void HardwareLink::applyToneBytes(uint32 offset, const uint8* d, int n)
 {
 	for (int k = 0; k < n; ++k)
 		if (offset + (uint32)k < toneRaw_.size()) toneRaw_[offset + (size_t)k] = d[k];
-	if (offset == 0 && n >= (int)a01::kToneSize) toneRawValid_ = true;
+	if (offset == 0 && n >= 0x20) toneRawValid_ = true;
 	applying_ = true;
 	for (int i = 0; i < (int)std::size(a01::kToneMap); ++i)
 	{
 		const auto& f = a01::kToneMap[i];
-		if (f.offset < (int)offset || f.offset >= (int)offset + n) continue;
-		if (auto* p = fieldParam_[(size_t)i])
-		{
-			const float v = (float)(d[f.offset - (int)offset] - f.bias);
-			p->setValueNotifyingHost(p->convertTo0to1(juce::jlimit(p->getNormalisableRange().start, p->getNormalisableRange().end, v)));
-		}
+		if (f.offset >= (int)offset && f.offset < (int)offset + n)
+			setParam(f.id, (float)(d[f.offset - (int)offset] - f.bias));
 	}
 	applying_ = false;
 }
 
+juce::StringArray HardwareLink::unitToneNames() const
+{
+	juce::StringArray s;
+	for (int i = 0; i < 16; ++i) s.add(unitToneValid_[(size_t)i] ? nameOf(unitTones_[(size_t)i].data(), 16) : juce::String());
+	return s;
+}
+
+void HardwareLink::loadUnitTone(int slot)
+{
+	if (slot < 0 || slot > 15 || !unitToneValid_[(size_t)slot]) return;
+	const auto& t = unitTones_[(size_t)slot];
+	applyToneBytes(0, t.data(), (int)t.size());
+	if (isOpen()) queueSysex(makeDt1(devId_, a01::kTempTone, t.data(), (int)t.size()));
+}
+
+// ------------------------------------------------------------------ pattern
+bool HardwareLink::storePatternBlock(PatternRaw& p, uint32 sub, const uint8* d, int n)
+{
+	auto put = [&](auto& arr, int bit) {
+		if (n < (int)arr.size()) return false;            // incomplete block: ignore it
+		for (int i = 0; i < (int)arr.size(); ++i) arr[(size_t)i] = d[i];
+		p.got = (juce::uint16)(p.got | (1 << bit)); p.any = true;
+		return true;
+	};
+	switch (sub)
+	{
+		case kPatCommon: return put(p.common, 0);
+		case kPatSw: return put(p.sw, 1);
+		case kPatNote: return put(p.note, 2);
+		case kPatVel: return put(p.vel, 3);
+		case kPatGate: return put(p.gate, 4);
+		case kPatCut: return put(p.cut, 5);
+		case kPatRes: return put(p.res, 6);
+		case kPatName: return put(p.name, 7);
+		default: return false;
+	}
+}
+
+void HardwareLink::applyPattern(const PatternRaw& p)
+{
+	using a01::ids::step;
+	applying_ = true;
+	auto has = [&](int bit) { return (p.got >> bit) & 1; };
+	if (has(0))
+	{
+		setParam("scale", (float)(3 - juce::jlimit(0, 3, (int)p.common[0])));   // unit 0 8T..3 32 -> plugin 0 32..3 8T
+		setParam("lastStep", (float)(p.common[1] + 1));
+		setParam("offStep", (float)juce::jlimit(0, 1, (int)p.common[2]));
+	}
+	for (int s = 0; s < 16; ++s)
+	{
+		const size_t i = (size_t)s, j = (size_t)(2 * s);
+		if (has(1)) setParam(step(s, "sw"), (float)juce::jlimit(0, 2, (int)p.sw[i]));
+		const int note = (p.note[j] << 4) | p.note[j + 1];
+		if (has(2) && note < 128) setParam(step(s, "note"), (float)note);
+		if (has(3)) setParam(step(s, "vel"), (float)juce::jlimit(1, 127, (int)p.vel[i]));
+		if (has(4)) setParam(step(s, "gate"), (float)p.gate[i]);
+		const int cut = (p.cut[j] << 4) | p.cut[j + 1], res = (p.res[j] << 4) | p.res[j + 1];
+		if (has(5)) setParam(step(s, "cut"), cut > 127 ? 0.f : (float)(cut - 64));
+		if (has(6)) setParam(step(s, "res"), res > 127 ? 0.f : (float)(res - 64));
+	}
+	applying_ = false;
+}
+
+HardwareLink::PatternRaw HardwareLink::patternFromParams() const
+{
+	using a01::ids::step;
+	PatternRaw p = patRaw_;
+	if (!p.any) { const char* nm = "A-01 Plugin     "; for (int i = 0; i < 16; ++i) p.name[(size_t)i] = (uint8)nm[i]; }
+	p.common[0] = (uint8)(3 - juce::jlimit(0, 3, paramInt("scale")));
+	p.common[1] = (uint8)(juce::jlimit(1, 16, paramInt("lastStep")) - 1);
+	p.common[2] = (uint8)juce::jlimit(0, 1, paramInt("offStep"));
+	for (int s = 0; s < 16; ++s)
+	{
+		const size_t i = (size_t)s, j = (size_t)(2 * s);
+		p.sw[i] = (uint8)juce::jlimit(0, 2, paramInt(step(s, "sw")));
+		const int note = juce::jlimit(0, 127, paramInt(step(s, "note")));
+		p.note[j] = (uint8)(note >> 4); p.note[j + 1] = (uint8)(note & 15);
+		p.vel[i] = (uint8)juce::jlimit(1, 127, paramInt(step(s, "vel")));
+		p.gate[i] = (uint8)juce::jlimit(1, 100, paramInt(step(s, "gate")));
+		auto ofs = [&](const char* f, std::array<uint8, 32>& a) {
+			const int v = paramInt(step(s, f));
+			const int stored = v == 0 ? 0xFF : juce::jlimit(0, 127, v + 64);   // 0 offset = no step value (FF)
+			a[j] = (uint8)(stored >> 4); a[j + 1] = (uint8)(stored & 15);
+		};
+		ofs("cut", p.cut); ofs("res", p.res);
+	}
+	p.any = true;
+	return p;
+}
+
+HardwareLink::PatternRaw HardwareLink::patternImageFromParams() const { return patternFromParams(); }
+HardwareLink::PatternRaw HardwareLink::receivedPattern() const { return patRaw_; }
+
+void HardwareLink::sendWholePattern()
+{
+	const PatternRaw p = patternFromParams();
+	const uint32 base = a01::kTempPattern;
+	queueSysex(makeDt1(devId_, base + kPatCommon, p.common.data(), 4));
+	queueSysex(makeDt1(devId_, base + kPatSw, p.sw.data(), 16));
+	queueSysex(makeDt1(devId_, base + kPatNote, p.note.data(), 32));
+	queueSysex(makeDt1(devId_, base + kPatVel, p.vel.data(), 16));
+	queueSysex(makeDt1(devId_, base + kPatGate, p.gate.data(), 16));
+	queueSysex(makeDt1(devId_, base + kPatCut, p.cut.data(), 32));
+	queueSysex(makeDt1(devId_, base + kPatRes, p.res.data(), 32));
+	queueSysex(makeDt1(devId_, base + kPatName, p.name.data(), 16));
+	patternDirty_ = false;
+}
+
+juce::StringArray HardwareLink::unitPatternNames() const
+{
+	juce::StringArray s;
+	for (int i = 0; i < 16; ++i) s.add(unitPatterns_[(size_t)i].any ? nameOf(unitPatterns_[(size_t)i].name.data(), 16) : juce::String());
+	return s;
+}
+
+void HardwareLink::loadUnitPattern(int slot)
+{
+	if (slot < 0 || slot > 15 || !unitPatterns_[(size_t)slot].any) return;
+	patRaw_ = unitPatterns_[(size_t)slot];
+	applyPattern(patRaw_);
+	if (isOpen()) sendWholePattern();
+}
+
+// ------------------------------------------------------------------ receive
 void HardwareLink::handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& m)
 {
-	if (!m.isSysEx()) return;
+	if (m.isSysEx()) injectSysex(m.getRawData(), m.getRawDataSize());
+}
+
+void HardwareLink::injectSysex(const uint8* data, int size)
+{
 	const juce::ScopedLock sl(rxLock_);
-	if (rx_.size() < 64) rx_.emplace_back(m.getRawData(), (size_t)m.getRawDataSize());
+	if (rx_.size() < 2048) rx_.emplace_back(data, (size_t)size);
+}
+
+void HardwareLink::handleReceived()
+{
+	std::vector<juce::MemoryBlock> rx;
+	{ const juce::ScopedLock sl(rxLock_); rx.swap(rx_); }
+	if (rx.empty())
+	{
+		// a bulk dump has finished (nothing new for 300 ms): apply the pattern once, report
+		if (rxTotal_ > 0 && ++rxQuiet_ >= 30)
+		{
+			if (rxPattern_) applyPattern(patRaw_);
+			juce::String s;
+			if (rxTone_) s << "tone";
+			if (rxPattern_) s << (s.isEmpty() ? "" : " + ") << "pattern";
+			if (rxUserTones_ || rxUserPatterns_)
+			{
+				int nt = 0, np = 0;
+				for (bool v : unitToneValid_) nt += v ? 1 : 0;
+				for (auto& p : unitPatterns_) np += p.any ? 1 : 0;
+				s << (s.isEmpty() ? "" : " + ") << nt << " unit tones + " << np << " unit patterns";
+			}
+			if (onStatus) onStatus("received " + (s.isEmpty() ? juce::String(rxTotal_) + " blocks" : s));
+			if ((rxUserTones_ || rxUserPatterns_) && onLibraryChanged) onLibraryChanged();
+			rxTotal_ = 0; rxTone_ = rxPattern_ = false; rxUserTones_ = rxUserPatterns_ = 0;
+		}
+		return;
+	}
+	rxQuiet_ = 0;
+	for (auto& b : rx)
+	{
+		const auto* d = (const uint8*)b.getData();
+		const int n = (int)b.getSize();
+		// F0 41 dev 00 00 00 1B 12 a a a a data... sum F7
+		if (n < 15 || d[0] != 0xF0 || d[1] != 0x41 || d[3] != 0 || d[4] != 0 || d[5] != 0 || d[6] != 0x1B || d[7] != 0x12) continue;
+		const uint32 addr = ((uint32)d[8] << 24) | ((uint32)d[9] << 16) | ((uint32)d[10] << 8) | d[11];
+		const int len = n - 14;
+		if (checksum(d + 8, 4 + len) != d[12 + len]) continue;
+		const uint8* data = d + 12;
+		++rxTotal_;
+		if (addr >= a01::kTempTone && addr < a01::kTempTone + a01::kToneSize)
+		{
+			applyToneBytes(addr - a01::kTempTone, data, len);
+			rxTone_ = true;
+		}
+		else if ((addr & 0xFFFF0000u) == a01::kTempPattern)
+		{
+			storePatternBlock(patRaw_, addr & 0xFFFF, data, len);
+			rxPattern_ = true;
+		}
+		else if ((addr & 0xFFF0FFFFu) == kUserTone)
+		{
+			const int slot = (int)((addr >> 16) & 0x0F);
+			auto& t = unitTones_[(size_t)slot];
+			for (int k = 0; k < len && k < (int)t.size(); ++k) t[(size_t)k] = data[k];
+			unitToneValid_[(size_t)slot] = true;
+			++rxUserTones_;
+		}
+		else if ((addr & 0xFFF00000u) == kUserPattern)
+		{
+			const int slot = (int)((addr >> 16) & 0x0F);
+			storePatternBlock(unitPatterns_[(size_t)slot], addr & 0xFFFF, data, len);
+			rxUserPatterns_ = 1;
+		}
+	}
 }
 
 // ------------------------------------------------------------------ notes / transport
@@ -215,24 +438,7 @@ void HardwareLink::flushBlock(double sampleRate)
 // ------------------------------------------------------------------ timer (message thread)
 void HardwareLink::timerCallback()
 {
-	// SysEx from the unit
-	std::vector<juce::MemoryBlock> rx;
-	{ const juce::ScopedLock sl(rxLock_); rx.swap(rx_); }
-	for (auto& b : rx)
-	{
-		const auto* d = (const uint8*)b.getData();
-		const int n = (int)b.getSize();
-		// F0 41 dev 00 00 00 1B 12 a a a a data... sum F7
-		if (n < 15 || d[1] != 0x41 || d[3] != 0 || d[4] != 0 || d[5] != 0 || d[6] != 0x1B || d[7] != 0x12) continue;
-		const uint32 addr = ((uint32)d[8] << 24) | ((uint32)d[9] << 16) | ((uint32)d[10] << 8) | d[11];
-		const int len = n - 14;
-		if (checksum(d + 8, 4 + len) != d[12 + len]) { if (onStatus) onStatus("SysEx checksum error"); continue; }
-		if (addr >= a01::kTempTone && addr < a01::kTempTone + a01::kToneSize)
-		{
-			applyToneBytes(addr - a01::kTempTone, d + 12, len);
-			if (onStatus) onStatus("tone received from unit");
-		}
-	}
+	handleReceived();
 
 	const int ch = channel_;
 	int s1, n1, s2, n2;
@@ -245,12 +451,28 @@ void HardwareLink::timerCallback()
 	for (int i = 0; i < n2; ++i) sendPacked(fifoBuf_[(size_t)(s2 + i)]);
 	fifo_.finishedRead(n1 + n2);
 
+	if (!isOpen()) { tx_.clear(); for (auto& d : dirty_) d = false; patternDirty_ = false; return; }
+
+	// tone edits: one byte each (tested: the unit applies single-byte DT1 immediately)
 	for (size_t i = 0; i < dirty_.size(); ++i)
 		if (dirty_[i].exchange(false))
 		{
 			const uint8 v = (uint8)storedValue((int)i);
-			sendSysex(makeDt1(devId_, a01::kTempTone + (uint32)a01::kToneMap[i].offset, &v, 1));
+			toneRaw_[(size_t)a01::kToneMap[i].offset] = v;
+			const auto m = makeDt1(devId_, a01::kTempTone + (uint32)a01::kToneMap[i].offset, &v, 1);
+			send(juce::MidiMessage(m.getData(), (int)m.getSize()));
 		}
+	// pattern edits: resend the pattern once the knob has been still for 50 ms
+	if (patternDirty_) { if (++patternQuiet_ >= 5) { patternQuiet_ = 0; sendWholePattern(); } }
+	else patternQuiet_ = 0;
+
+	// paced SysEx: the A-01 bulk dump itself spaces its packets, so do the same
+	if (!tx_.empty())
+	{
+		const auto& b = tx_.front();
+		send(juce::MidiMessage(b.getData(), (int)b.getSize()));
+		tx_.pop_front();
+	}
 }
 
 void HardwareLink::saveTo(juce::ValueTree& v) const

@@ -17,6 +17,50 @@ int main(int argc, char** argv)
 		if (b.getSize() != sizeof(want) || std::memcmp(b.getData(), want, sizeof(want)) != 0) { printf("RQ1 FAILED\n"); return 1; }
 		printf("RQ1 ok\n");
 	}
+
+	// Bulk dump from the real unit -> plugin (BULK=path/to/bulk.syx)
+	if (const char* bulk = getenv("BULK"))
+	{
+		std::unique_ptr<juce::AudioProcessor> bp(createPluginFilter());
+		auto& proc = *dynamic_cast<A01Processor*>(bp.get());
+		juce::MemoryBlock mb; juce::File(bulk).loadFileAsData(mb);
+		const auto* d = (const juce::uint8*)mb.getData(); int msgs = 0;
+		for (size_t i = 0; i < mb.getSize();)
+		{
+			size_t j = i; while (j < mb.getSize() && d[j] != 0xF7) ++j;
+			proc.hardware.injectSysex(d + i, (int)(j - i + 1)); ++msgs; i = j + 1;
+		}
+		proc.hardware.processReceived();
+		for (int k = 0; k < 40; ++k) proc.hardware.processReceived();   // quiet period -> pattern applied
+		auto get = [&](const char* id) { auto* r = proc.state.getParameter(id); return juce::roundToInt(r->convertFrom0to1(r->getValue())); };
+		int fails = 0;
+		auto expect = [&](const char* what, int got, int want) { const bool ok = got == want; fails += ok ? 0 : 1; printf("  %-22s %4d %s\n", what, got, ok ? "ok" : (juce::String("WANT ") + juce::String(want)).toRawUTF8()); };
+		printf("bulk dump: %d messages\n", msgs);
+		// temp tone = PWM Power Lead: 02 40 00 4E 00 40 28 00 7F 00 0A 5A 0A 00 00 08 (+ porta 01 01, oct 40 in the user copy)
+		expect("wave (PWM)", get("wave"), 2); expect("pw", get("pw"), 0x40); expect("lfoPwm", get("lfoPwm"), 0x4E);
+		expect("cutoff", get("cutoff"), 0x40); expect("reso", get("reso"), 0x28); expect("envMod", get("envMod"), 0x7F);
+		expect("decay", get("decay"), 0x0A); expect("sustain", get("sustain"), 0x5A); expect("release", get("release"), 0x0A);
+		expect("lfoRate", get("lfoRate"), 0x08);
+		// temp pattern: 02 0F 00 00 / sw 01 01 01 01 02 ... / notes 34 40 40 37 ...
+		expect("scale (16)", get("scale"), a01::kScale16); expect("lastStep", get("lastStep"), 16);
+		expect("step1 note E3", get("s1_note"), 0x34); expect("step2 note", get("s2_note"), 0x40); expect("step4 note", get("s4_note"), 0x37);
+		expect("step5 switch tie", get("s5_sw"), 2); expect("step1 vel", get("s1_vel"), 0x7A); expect("step1 gate", get("s1_gate"), 0x62);
+		expect("step1 cut (none)", get("s1_cut"), 0);
+		auto names = proc.hardware.unitToneNames();
+		printf("  unit tones: %s\n", names.joinIntoString(" | ").toRawUTF8());
+		fails += names[1] == "Soft Saw Lead" && names[15] == "Noise Shower" ? 0 : 1;
+		auto pn = proc.hardware.unitPatternNames();
+		printf("  unit patterns: %s\n", pn.joinIntoString(" | ").toRawUTF8());
+		// round trip: the pattern rebuilt from the parameters must equal the received one
+		auto a = proc.hardware.receivedPattern(), b = proc.hardware.patternImageFromParams();
+		const bool rt = a.common == b.common && a.sw == b.sw && a.note == b.note && a.vel == b.vel && a.gate == b.gate && a.cut == b.cut && a.res == b.res && a.name == b.name;
+		printf("  pattern round trip: %s\n", rt ? "identical" : "DIFFERENT"); fails += rt ? 0 : 1;
+		// a unit tone loads into the parameters
+		proc.hardware.loadUnitTone(15);
+		expect("tone 16 wave (noise)", get("wave"), 3); expect("tone 16 filterLfo", get("filterLfo"), 0x7F);
+		printf("BULK %s\n", fails ? "FAILED" : "PASSED");
+		if (fails) return 1;
+	}
 	double sr = argc > 1 ? atof(argv[1]) : 48000; int bs = 256;
 	std::unique_ptr<juce::AudioProcessor> p(createPluginFilter());
 	p->setPlayConfigDetails(0, 2, sr, bs);

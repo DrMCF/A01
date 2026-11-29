@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Record a Roland A-01's synth for tuning the emulation. Tone settings are sent as SysEx (needs tonemap.json
-from `a01_sysex.py learn-tone`), notes over the same USB MIDI port, audio recorded from the PHONES jack.
+"""Record a Roland A-01's synth for tuning the emulation. Tone settings are sent as SysEx (byte map in
+a01_sysex.py, confirmed on the unit 29 Nov), notes over the same USB MIDI port, audio recorded from the PHONES jack.
 
 Setup
   pip3 install mido python-rtmidi sounddevice soundfile numpy
@@ -13,7 +13,8 @@ Setup
   python3 a01_capture.py run [--tests 'filter_*']
 
 Writes captures/<test>.wav (stereo float32, 48 kHz: input 5 = L, 6 = R) + captures/<test>.json (tone and the events sent).
-The temporary tone is overwritten during the run; the original is restored at the end.
+The temporary tone is overwritten during the run. The A-01 can't be asked for its tone, so at the end it is set to
+user tone 1 from the last bulk dump (reselect your tone on the unit afterwards).
 """
 import argparse, fnmatch, json, os, sys, time, threading
 import numpy as np
@@ -106,8 +107,8 @@ def apply_tone(L, tmpl, mapping, settings):
 def cmd_level(a):
     L = sx.Link(a)
     dev, d = pick_audio(a.audio)
-    mapping = json.load(open(os.path.join(HERE, 'tonemap.json')))
-    orig = L.tone()
+    mapping = {k: {'offset': v[0]} for k, v in sx.TONE_GUESS.items()}
+    orig = sx.latest_bulk_tone()
     apply_tone(L, orig, mapping, {'wave': 1})
     import mido
     x = record(dev, a.inp, 1.5, lambda: (time.sleep(0.2), L.out.send(mido.Message('note_on', note=48, velocity=127)),
@@ -122,9 +123,9 @@ def cmd_run(a):
     import mido, soundfile as sf
     L = sx.Link(a)
     dev, d = pick_audio(a.audio)
-    mapping = json.load(open(os.path.join(HERE, 'tonemap.json')))
+    mapping = {k: {'offset': v[0]} for k, v in sx.TONE_GUESS.items()}
     os.makedirs(os.path.join(HERE, 'captures'), exist_ok=True)
-    orig = L.tone()
+    orig = sx.latest_bulk_tone()
     L.out.send(mido.Message('control_change', control=121, value=0))
     try:
         for name, parts in tests().items():
@@ -134,7 +135,7 @@ def cmd_run(a):
             audio, meta = [], []
             for settings, events in parts:
                 apply_tone(L, orig, mapping, settings)
-                dur = max(t for t, _ in events) + 1.0 + (10.0 if settings.get('release', 0) > 100 else 0.0)
+                dur = max(t for t, _ in events) + 1.0 + 12.0 * (settings.get('release', 0) / 126.0) ** 2
 
                 def play(ev=events):
                     t0 = time.perf_counter()
@@ -150,7 +151,7 @@ def cmd_run(a):
     finally:
         L.out.send(mido.Message('control_change', control=123, value=0))
         L.write(sx.TEMP_TONE, orig)
-        print('original tone restored')
+        print('temporary tone set back to user tone 1')
 
 
 def cmd_writetest(a):

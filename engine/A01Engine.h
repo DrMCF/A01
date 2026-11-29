@@ -55,7 +55,7 @@ struct Step
 {
 	int sw = kStepOn;
 	int note = 48;          // 0-127
-	int gate = 50;          // 10-90 %
+	int gate = 50;          // 1-100 % (as stored on the unit)
 	int cutoff = 0;         // -64..+63, offset on the tone's cutoff (voiced: sent as relative CC 74 on the unit)
 	int reso = 0;           // -64..+63, offset on the tone's resonance (relative CC 71)
 	int velocity = 100;     // 1-127

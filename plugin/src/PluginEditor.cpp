@@ -4,7 +4,7 @@
 namespace {
 const juce::Colour kBg(0xff17181a), kPanel(0xff26282b), kInk(0xffe9e7e1), kAccent(0xffe8582c), kDim(0xff8a8a86),
                    kLcd(0xff0e1a14), kLcdInk(0xff7fe0a0), kBlue(0xff5aa9e6);
-constexpr int kW = 1180, kH = 760;
+constexpr int kW = 1180, kH = 790;
 const char* kStepRows[5] = { "Key", "Gate", "Cut", "Res", "Vel" };
 const char* kStepIds[5] = { "note", "gate", "cut", "res", "vel" };
 }
@@ -88,14 +88,12 @@ A01Editor::A01Editor(A01Processor& p)
 	hwDevice_.onChange = [this] {
 		const int i = hwDevice_.getSelectedId() - 2;
 		proc_.hardware.setDevice(i >= 0 && i < hwDevices_.size() ? hwDevices_[i].identifier : juce::String());
-		if (proc_.hardware.isOpen()) proc_.hardware.requestTone();   // pick up what the unit is playing
 	};
 	for (int ch = 1; ch <= 16; ++ch) hwChannel_.addItem("Ch " + juce::String(ch), ch);
 	hwChannel_.setSelectedId(hw.getChannel(), juce::dontSendNotification);
 	hwChannel_.setTooltip("MIDI channel the A-01 synth listens on (SYSTEM: Synth Ctrl Src = MIDI ch, or ALL)");
 	hwChannel_.onChange = [this] { proc_.hardware.setChannel(hwChannel_.getSelectedId()); };
 	for (int d = 0x10; d <= 0x1F; ++d) hwDevId_.addItem("Dev " + juce::String(d - 15), d);
-	hwDevId_.addItem("Dev all", 0x7F);
 	hwDevId_.setSelectedId(hw.getDeviceIdByte(), juce::dontSendNotification);
 	hwDevId_.setTooltip("SysEx device ID (Dev 1 = 10H, the Roland default)");
 	hwDevId_.onChange = [this] { proc_.hardware.setDeviceIdByte(hwDevId_.getSelectedId()); };
@@ -109,20 +107,41 @@ A01Editor::A01Editor(A01Processor& p)
 	hwClock_.setToggleState(hw.getSyncClock(), juce::dontSendNotification);
 	hwClock_.setTooltip("Send MIDI clock and Start/Stop with the DAW transport (A-01: SYSTEM MIDI Clock = Auto)");
 	hwClock_.onClick = [this] { proc_.hardware.setSyncClock(hwClock_.getToggleState()); };
-	hwGet_.setTooltip("Read the tone the unit is playing (its temporary tone) into the plugin");
-	hwGet_.onClick = [this] { proc_.hardware.requestTone(); };
 	hwPut_.setTooltip("Send the whole tone to the unit's temporary tone. Long-press a tone button on the unit to save it.");
 	hwPut_.onClick = [this] { proc_.hardware.sendWholeTone(); };
+	hwPutPat_.setTooltip("Send the whole pattern to the unit's temporary pattern");
+	hwPutPat_.onClick = [this] { proc_.hardware.sendWholePattern(); };
+	const juce::String dumpHelp = "To read from the A-01: MENU > Bulk Dump > [4] on the unit. Its current tone and pattern load "
+	                              "into the plugin and its 16 tones / patterns appear in these lists.";
+	hwTones_.setTooltip(dumpHelp); hwPatterns_.setTooltip(dumpHelp);
+	hwTones_.onChange = [this] { const int i = hwTones_.getSelectedId() - 1; if (i >= 0) proc_.hardware.loadUnitTone(i); };
+	hwPatterns_.onChange = [this] { const int i = hwPatterns_.getSelectedId() - 1; if (i >= 0) proc_.hardware.loadUnitPattern(i); };
+	proc_.hardware.onLibraryChanged = [this] { refreshLibrary(); };
+	refreshLibrary();
 	hwStatus_.setFont(juce::FontOptions(12.f));
 	proc_.hardware.onStatus = [this](const juce::String& s) { statusText_ = s; statusAge_ = 0; };
-	for (auto* comp : std::initializer_list<juce::Component*>{ &hwDevice_, &hwChannel_, &hwDevId_, &hwSend_, &hwNotes_, &hwClock_, &hwGet_, &hwPut_, &hwStatus_ })
+	for (auto* comp : std::initializer_list<juce::Component*>{ &hwDevice_, &hwChannel_, &hwDevId_, &hwSend_, &hwNotes_, &hwClock_, &hwTones_, &hwPatterns_, &hwPut_, &hwPutPat_, &hwStatus_ })
 		addAndMakeVisible(comp);
 
 	setSize(kW, kH);
 	startTimerHz(30);
 }
 
-A01Editor::~A01Editor() { proc_.hardware.onStatus = nullptr; setLookAndFeel(nullptr); }
+A01Editor::~A01Editor() { proc_.hardware.onStatus = nullptr; proc_.hardware.onLibraryChanged = nullptr; setLookAndFeel(nullptr); }
+
+void A01Editor::refreshLibrary()
+{
+	auto fill = [](juce::ComboBox& c, const juce::StringArray& names, const juce::String& what) {
+		c.clear(juce::dontSendNotification);
+		bool any = false;
+		for (int i = 0; i < 16; ++i)
+			if (names[i].isNotEmpty()) { c.addItem(juce::String(i + 1) + ": " + names[i], i + 1); any = true; }
+		c.setTextWhenNothingSelected(any ? "Unit " + what + "..." : "Unit " + what + " (bulk dump)");
+		c.setTextWhenNoChoicesAvailable("Bulk Dump on the A-01 first");
+	};
+	fill(hwTones_, proc_.hardware.unitToneNames(), "tones");
+	fill(hwPatterns_, proc_.hardware.unitPatternNames(), "patterns");
+}
 
 A01Editor::Knob& A01Editor::knob(const juce::String& id, const juce::String& label)
 {
@@ -261,20 +280,22 @@ void A01Editor::resized()
 	// hardware bar
 	{
 		const int y = 50;
-		section(12, y, kW - 24, 34, "HARDWARE");
+		section(12, y, kW - 24, 64, "HARDWARE");
 		hwDevice_.setBounds(100, y + 5, 210, 24);
 		hwChannel_.setBounds(316, y + 5, 70, 24);
 		hwDevId_.setBounds(392, y + 5, 80, 24);
 		hwSend_.setBounds(480, y + 5, 104, 24);
 		hwNotes_.setBounds(586, y + 5, 100, 24);
 		hwClock_.setBounds(688, y + 5, 100, 24);
-		hwGet_.setBounds(792, y + 5, 80, 24);
-		hwPut_.setBounds(876, y + 5, 84, 24);
-		hwStatus_.setBounds(966, y + 5, 200, 24);
+		hwStatus_.setBounds(796, y + 5, 370, 24);
+		hwTones_.setBounds(100, y + 35, 210, 24);
+		hwPatterns_.setBounds(316, y + 35, 210, 24);
+		hwPut_.setBounds(536, y + 35, 100, 24);
+		hwPutPat_.setBounds(642, y + 35, 110, 24);
 	}
 
 	// four pages, as on the unit
-	const int top = 94, h1 = 176;
+	const int top = 124, h1 = 176;
 	section(12, top, 330, h1, "OSC");
 	placeChoice("wave", 22, top + 24, 96); toggles_["portaSw"]->b.setBounds(22, top + 70, 110, 24);
 	placeKnob("pw", 124, top + 24, 68); placeKnob("portaTime", 194, top + 24, 68); placeKnob("octave", 264, top + 24, 68);
