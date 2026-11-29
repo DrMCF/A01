@@ -132,7 +132,7 @@ constexpr uint32_t kTempTone = 0x00200000, kToneSize = 0x28, kTempPattern = 0x00
 // Confirmed 29 Nov 2026 by writing to the unit: single-byte DT1 to cutoff (15) and wave (10) and whole-block DT1
 // changed the sound as expected (capture/a01_capture.py autotest).
 struct ToneField { const char* id; int offset; int bias; };   // stored = value + bias
-constexpr bool kToneMapVerified = true;
+constexpr bool kToneMapVerified = true;   // pattern DT1 also confirmed 29 Nov (step key edit played on the unit)
 inline constexpr ToneField kToneMap[] = {
 	{ "wave", 0x10, 0 },      { "pw", 0x11, 0 },        { "lfoPitch", 0x12, 0 },  { "lfoPwm", 0x13, 0 },
 	{ "filterType", 0x14, 0 },{ "cutoff", 0x15, 0 },    { "reso", 0x16, 0 },      { "filterLfo", 0x17, 0 }, { "envMod", 0x18, 0 },

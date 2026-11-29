@@ -6,3 +6,4 @@ build-config.log
 build.log
 build/
 capture/captures/
+run-*.log
