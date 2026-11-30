@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the A-01 Generator on this Mac and install it.
+# Build the Starsky Octet on this Mac and install it.
 #   ./build.sh          build app + VST3 + AU, install the plugins, put the app next to this script
 # Needs (once): xcode-select --install   and   pip3 install cmake ninja
 # The first build also downloads JUCE (about 100 MB) and takes 5-10 minutes; later builds take about a minute.
@@ -27,7 +27,7 @@ fi
 ART=build/A01_artefacts/Release
 echo "== install"
 mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3" "$HOME/Library/Audio/Plug-Ins/Components"
-for pair in "VST3/A-01 Generator.vst3|$HOME/Library/Audio/Plug-Ins/VST3" "AU/A-01 Generator.component|$HOME/Library/Audio/Plug-Ins/Components" "Standalone/A-01 Generator.app|$PWD"; do
+for pair in "VST3/Starsky Octet.vst3|$HOME/Library/Audio/Plug-Ins/VST3" "AU/Starsky Octet.component|$HOME/Library/Audio/Plug-Ins/Components" "Standalone/Starsky Octet.app|$PWD"; do
   src="$ART/${pair%%|*}"; dst="${pair##*|}/$(basename "${pair%%|*}")"
   [ -e "$src" ] || { echo "   (not built: $src)"; continue; }
   rm -rf "$dst"; cp -R "$src" "$dst"
@@ -35,4 +35,4 @@ for pair in "VST3/A-01 Generator.vst3|$HOME/Library/Audio/Plug-Ins/VST3" "AU/A-0
   echo "   $dst"
 done
 killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true   # make Logic/GarageBand rescan the AU
-echo "== done. Open: \"$PWD/A-01 Generator.app\""
+echo "== done. Open: \"$PWD/Starsky Octet.app\""

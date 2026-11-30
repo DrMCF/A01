@@ -1,50 +1,88 @@
 // PluginEditor.cpp
 #include "PluginEditor.h"
+#include "StarskySurface.h"
+#include "BinaryData.h"
 
 namespace {
-const juce::Colour kBg(0xff17181a), kPanel(0xff26282b), kInk(0xffe9e7e1), kAccent(0xffe8582c), kDim(0xff8a8a86),
-                   kLcd(0xff0e1a14), kLcdInk(0xff7fe0a0), kBlue(0xff5aa9e6);
-constexpr int kW = 1180, kH = 790;
-const char* kStepRows[5] = { "Key", "Gate", "Cut", "Res", "Vel" };
+const juce::Colour kBg(0xff292926), kPanel(0xff22221f), kInk(0xff202019), kAccent(0xffa3cd48), kDim(0xff555346),
+                   kLcd(0xff121610), kLcdInk(0xffc9db9c), kBlue(0xffe7c442), kIvory(0xffe3d8b7);
+// Shared drum sequencer normal/accent colours.
+const juce::Colour kStepGreen(0xff91ad58), kStepYellow(0xffd0ae55);
+constexpr int kW = 1280, kH = 850;
+const char* kStepRows[5] = { "KEY", "GATE", "CUT", "RES", "VEL" };
 const char* kStepIds[5] = { "note", "gate", "cut", "res", "vel" };
 }
 
 A01Look::A01Look()
 {
-	setColour(juce::Slider::textBoxTextColourId, kInk);
-	setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-	setColour(juce::Slider::trackColourId, kAccent.withAlpha(0.8f));
-	setColour(juce::Slider::backgroundColourId, juce::Colour(0xff3a3c40));
-	setColour(juce::Label::textColourId, kInk);
-	setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff34363a));
-	setColour(juce::ComboBox::textColourId, kInk);
-	setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff4c4e53));
-	setColour(juce::ComboBox::arrowColourId, kDim);
-	setColour(juce::PopupMenu::backgroundColourId, kPanel);
-	setColour(juce::ToggleButton::textColourId, kInk);
-	setColour(juce::ToggleButton::tickColourId, kAccent);
-	setColour(juce::TextButton::buttonColourId, juce::Colour(0xff34363a));
+    regular_ = juce::Typeface::createSystemTypefaceFor(BinaryData::BarlowCondensedMedium_ttf, BinaryData::BarlowCondensedMedium_ttfSize);
+    bold_ = juce::Typeface::createSystemTypefaceFor(BinaryData::BarlowCondensedSemiBold_ttf, BinaryData::BarlowCondensedSemiBold_ttfSize);
+    setDefaultSansSerifTypeface(regular_);
+    setColour(juce::Label::textColourId, kInk);
+    setColour(juce::Slider::textBoxTextColourId, kIvory);
+    setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour(juce::ComboBox::textColourId, kIvory);
+    setColour(juce::PopupMenu::backgroundColourId, kPanel);
+    setColour(juce::PopupMenu::textColourId, kIvory);
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xff3e5934));
+    setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
 }
-
-void A01Look::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&)
+juce::Font A01Look::font(float h, bool bold) const { return juce::Font(juce::FontOptions(bold ? bold_ : regular_).withHeight(h)); }
+juce::Font A01Look::getLabelFont(juce::Label& l) { return font(l.getFont().getHeight()); }
+juce::Font A01Look::getComboBoxFont(juce::ComboBox&) { return font(15); }
+juce::Font A01Look::getTextButtonFont(juce::TextButton&, int) { return font(15, true); }
+juce::Font A01Look::getPopupMenuFont() { return font(17); }
+void A01Look::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float p, float a0, float a1, juce::Slider&)
 {
-	const auto r = juce::Rectangle<float>((float)x, (float)y, (float)w, (float)h).reduced(4);
-	const float rad = std::min(r.getWidth(), r.getHeight()) * 0.5f;
-	const auto c = r.getCentre();
-	const float ang = a0 + pos * (a1 - a0);
-	juce::Path track; track.addCentredArc(c.x, c.y, rad, rad, 0, a0, a1, true);
-	g.setColour(juce::Colour(0xff3a3c40)); g.strokePath(track, juce::PathStrokeType(3.f));
-	juce::Path val; val.addCentredArc(c.x, c.y, rad, rad, 0, a0, ang, true);
-	g.setColour(kAccent); g.strokePath(val, juce::PathStrokeType(3.f));
-	g.setColour(juce::Colour(0xff9a9c9f)); g.fillEllipse(juce::Rectangle<float>(rad * 1.4f, rad * 1.4f).withCentre(c));
-	g.setColour(kBg);
-	g.drawLine(c.x, c.y, c.x + std::sin(ang) * rad * 0.65f, c.y - std::cos(ang) * rad * 0.65f, 2.5f);
+    yg8surface::knob(g, {(float)x, (float)y, (float)w, (float)h}, a0 + p * (a1 - a0));
+}
+void A01Look::drawComboBox(juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox&)
+{
+    yg8surface::well(g, {0, 0, (float)w, (float)h}, 5);
+    g.setColour(kBlue); juce::Path p;
+    p.addTriangle((float)w-16, (float)h*.43f, (float)w-8, (float)h*.43f, (float)w-12, (float)h*.65f); g.fillPath(p);
+}
+void A01Look::positionComboBoxText(juce::ComboBox& b, juce::Label& l)
+{
+    l.setBounds(6, 1, b.getWidth()-25, b.getHeight()-2); l.setFont(font(15));
+    l.setColour(juce::Label::textColourId, kIvory); l.setJustificationType(juce::Justification::centredLeft);
+}
+void A01Look::drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
+{
+    yg8surface::key(g, b.getLocalBounds().toFloat(), b.getToggleState() ? kAccent : kIvory, b.getToggleState(), down);
+    if (over) { g.setColour(juce::Colours::white.withAlpha(.06f)); g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(5), 3); }
+}
+void A01Look::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool)
+{
+    g.setFont(font(15,true)); g.setColour(kInk); g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(6,2), juce::Justification::centred,1);
+}
+void A01Look::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b, bool over, bool)
+{
+    const bool on=b.getToggleState();
+    yg8surface::lamp(g, {12, (float)b.getHeight()*.5f}, 21, on ? kAccent : kIvory, on);
+    g.setFont(font(15,true)); g.setColour((bool)b.getProperties()["dark"] ? kIvory : kInk);
+    if(over)g.setOpacity(.8f);
+    g.drawFittedText(b.getButtonText(), 28, 0, b.getWidth()-29, b.getHeight(), juce::Justification::centredLeft, 1);
+}
+void A01Look::drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float p,float,float,juce::Slider::SliderStyle,juce::Slider& s)
+{
+    auto r=juce::Rectangle<float>((float)x,(float)y,(float)w,(float)h);
+    yg8surface::well(g,r,3);
+    const float amount=juce::jlimit(0.f,1.f,(p-(float)x)/(float)juce::jmax(1,w));
+    auto bar=r.reduced(3); bar.setWidth(bar.getWidth()*amount);
+    const auto colour=s.getProperties()["note"].isVoid()?kStepGreen:kStepYellow;
+    // Match the shared drum-step green/gold colours and fill/rim treatment.
+    g.setColour(colour.withAlpha(.64f));g.fillRoundedRectangle(bar,2);
+    if(bar.getWidth()>1.f){g.setColour(colour.withAlpha(.85f));g.drawRoundedRectangle(bar.reduced(.5f),2,1.2f);}
 }
 
 A01Editor::A01Editor(A01Processor& p)
 	: AudioProcessorEditor(p), proc_(p), keyboard_(p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
-	setLookAndFeel(&look_);
+    setLookAndFeel(&look_);
+    addAndMakeVisible(root_);
+    root_.draw = [this](juce::Graphics& g) { paintPanel(g); };
 
 	choice("wave", "Wave"); knob("pw", "PW"); toggle("portaSw", "Portamento"); knob("portaTime", "Porta Time"); knob("octave", "Octave");
 	choice("filterType", "Type"); knob("cutoff", "Cutoff"); knob("reso", "Resonance"); knob("envMod", "Env Mod"); knob("filterLfo", "LFO Mod");
@@ -57,30 +95,37 @@ A01Editor::A01Editor(A01Processor& p)
 	for (int i = 0; i < 16; ++i)
 	{
 		auto& s = steps_[(size_t)i];
+		s.sw.setComponentID(a01::ids::step(i, "sw"));
 		s.sw.addItemList(a01::ids::stepSw, 1);
 		s.sw.setJustificationType(juce::Justification::centred);
 		s.swA = std::make_unique<CA>(proc_.state, a01::ids::step(i, "sw"), s.sw);
-		addAndMakeVisible(s.sw);
+		root_.addAndMakeVisible(s.sw);
 		for (int r = 0; r < 5; ++r)
 		{
 			auto& sl = s.v[(size_t)r];
 			sl.setSliderStyle(juce::Slider::LinearBar);
-			sl.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
+            sl.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            sl.setColour(juce::Slider::textBoxTextColourId, kIvory);
+            sl.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            sl.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
+            sl.setComponentID(a01::ids::step(i, kStepIds[r]));
+            sl.setName("Step " + juce::String(i+1) + " " + kStepRows[r]);
+            if(r==0)sl.getProperties().set("note",true);
 			sl.setVelocityBasedMode(true);
 			sl.setColour(juce::Slider::trackColourId, (r == 0 ? kAccent : kBlue).withAlpha(0.55f));
 			s.a[(size_t)r] = std::make_unique<SA>(proc_.state, a01::ids::step(i, kStepIds[r]), sl);
-			addAndMakeVisible(sl);
+			root_.addAndMakeVisible(sl);
 		}
 	}
 
 	for (int i = 0; i < proc_.getNumPrograms(); ++i) preset_.addItem(proc_.getProgramName(i), i + 1);
 	preset_.setSelectedId(proc_.getCurrentProgram() + 1, juce::dontSendNotification);
 	preset_.onChange = [this] { proc_.setCurrentProgram(preset_.getSelectedId() - 1); };
-	addAndMakeVisible(preset_);
+	root_.addAndMakeVisible(preset_);
 	defaultPat_.onClick = [this] { proc_.loadDefaultPattern(); };
-	addAndMakeVisible(defaultPat_);
+	root_.addAndMakeVisible(defaultPat_);
 	keyboard_.setAvailableRange(24, 96);
-	addAndMakeVisible(keyboard_);
+	root_.addAndMakeVisible(keyboard_);
 
 	// hardware link
 	auto& hw = proc_.hardware;
@@ -118,16 +163,28 @@ A01Editor::A01Editor(A01Processor& p)
 	hwPatterns_.onChange = [this] { const int i = hwPatterns_.getSelectedId() - 1; if (i >= 0) proc_.hardware.loadUnitPattern(i); };
 	proc_.hardware.onLibraryChanged = [this] { refreshLibrary(); };
 	refreshLibrary();
-	hwStatus_.setFont(juce::FontOptions(12.f));
+    hwStatus_.setFont(look_.font(13));
+    for(auto* b : {&hwSend_, &hwNotes_, &hwClock_}) b->getProperties().set("dark",true);
 	proc_.hardware.onStatus = [this](const juce::String& s) { statusText_ = s; statusAge_ = 0; };
 	for (auto* comp : std::initializer_list<juce::Component*>{ &hwDevice_, &hwChannel_, &hwDevId_, &hwSend_, &hwNotes_, &hwClock_, &hwTones_, &hwPatterns_, &hwPut_, &hwPutPat_, &hwStatus_ })
-		addAndMakeVisible(comp);
+		root_.addAndMakeVisible(comp);
 
-	setSize(kW, kH);
+    keyboard_.setColour(juce::MidiKeyboardComponent::whiteNoteColourId, kIvory);
+    keyboard_.setColour(juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour(0xff171814));
+    keyboard_.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, kAccent.withAlpha(.6f));
+    keyboard_.setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, kBlue.withAlpha(.35f));
+    keyboard_.setColour(juce::MidiKeyboardComponent::textLabelColourId, kDim);
+    sequenceView_.setComponentID("view-sequencer");
+    sequenceView_.setTooltip("Show or hide the sequencer editor. Playback continues while hidden.");
+    sequenceView_.onClick=[this]{setSequencerVisible(!sequencerVisible_);};
+    root_.addAndMakeVisible(sequenceView_);
+    setResizable(true,true);
+    setSequencerVisible((bool)proc_.state.state.getProperty("uiSequencerVisible",true));
+    proc_.copyScope(scope_.data(), (int)scope_.size());
 	startTimerHz(30);
 }
 
-A01Editor::~A01Editor() { proc_.hardware.onStatus = nullptr; proc_.hardware.onLibraryChanged = nullptr; setLookAndFeel(nullptr); }
+A01Editor::~A01Editor() { stopTimer(); proc_.hardware.onStatus = nullptr; proc_.hardware.onLibraryChanged = nullptr; setLookAndFeel(nullptr); }
 
 void A01Editor::refreshLibrary()
 {
@@ -147,13 +204,24 @@ A01Editor::Knob& A01Editor::knob(const juce::String& id, const juce::String& lab
 {
 	auto k = std::make_unique<Knob>();
 	k->s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-	k->s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 16);
+	k->s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    k->s.setComponentID(id); k->s.setName(label);
+    auto* par=proc_.state.getParameter(id);
+    k->s.setDoubleClickReturnValue(true,par->convertFrom0to1(par->getDefaultValue()));
+    k->s.onValueChange=[ptr=k.get(),par] {
+        auto text=par->getText(par->convertTo0to1((float)ptr->s.getValue()),32);
+        ptr->value.setText(text,juce::dontSendNotification);
+        ptr->s.setTooltip(ptr->s.getName()+": "+text+" (double-click to reset)");
+    };
+    k->value.setFont(look_.font(13)); k->value.setColour(juce::Label::textColourId,kDim);
+    k->value.setJustificationType(juce::Justification::centred);
 	k->s.setRotaryParameters(juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
 	k->a = std::make_unique<SA>(proc_.state, id, k->s);
-	k->l.setText(label, juce::dontSendNotification);
+	k->l.setText(label.toUpperCase(), juce::dontSendNotification);
 	k->l.setJustificationType(juce::Justification::centred);
-	k->l.setFont(juce::FontOptions(12.f));
-	addAndMakeVisible(k->s); addAndMakeVisible(k->l);
+	k->l.setFont(look_.font(15,true));
+	root_.addAndMakeVisible(k->s); root_.addAndMakeVisible(k->l); root_.addAndMakeVisible(k->value);
+    k->s.onValueChange();
 	auto& ref = *k; knobs_[id] = std::move(k); return ref;
 }
 
@@ -163,18 +231,19 @@ A01Editor::Choice& A01Editor::choice(const juce::String& id, const juce::String&
 	if (auto* par = dynamic_cast<juce::AudioParameterChoice*>(proc_.state.getParameter(id)))
 		c->c.addItemList(par->choices, 1);
 	c->a = std::make_unique<CA>(proc_.state, id, c->c);
-	c->l.setText(label, juce::dontSendNotification);
-	c->l.setFont(juce::FontOptions(12.f));
-	addAndMakeVisible(c->c); addAndMakeVisible(c->l);
+	c->c.setComponentID(id); c->c.setName(label);
+	c->l.setText(label.toUpperCase(), juce::dontSendNotification);
+	c->l.setFont(look_.font(14,true));
+	root_.addAndMakeVisible(c->c); root_.addAndMakeVisible(c->l);
 	auto& ref = *c; choices_[id] = std::move(c); return ref;
 }
 
 A01Editor::Toggle& A01Editor::toggle(const juce::String& id, const juce::String& label)
 {
 	auto t = std::make_unique<Toggle>();
-	t->b.setButtonText(label);
+	t->b.setButtonText(label.toUpperCase()); t->b.setComponentID(id);
 	t->a = std::make_unique<BA>(proc_.state, id, t->b);
-	addAndMakeVisible(t->b);
+	root_.addAndMakeVisible(t->b);
 	auto& ref = *t; toggles_[id] = std::move(t); return ref;
 }
 
@@ -203,144 +272,154 @@ void A01Editor::timerCallback()
 	if (statusText_.isNotEmpty() && ++statusAge_ < 90) st = statusText_;
 	if (hwStatus_.getText() != st) { hwStatus_.setText(st, juce::dontSendNotification); hwStatus_.setColour(juce::Label::textColourId, open ? kBlue : kAccent); }
 	const int s = proc_.currentStepUi.load();
-	if (s != shownStep_) { shownStep_ = s; repaint(); }
+	if (s != shownStep_) { shownStep_ = s; if(sequencerVisible_)root_.repaint(30,440,kW-60,30); }
 	proc_.copyScope(scope_.data(), (int)scope_.size());
-	repaint(scopeArea_);
+	root_.repaint(scopeArea_);
 	if (preset_.getSelectedId() != proc_.getCurrentProgram() + 1)
 		preset_.setSelectedId(proc_.getCurrentProgram() + 1, juce::dontSendNotification);
 }
 
-void A01Editor::paint(juce::Graphics& g)
+void A01Editor::setSequencerVisible(bool visible)
 {
-	g.fillAll(kBg);
-	g.setColour(kInk);
-	g.setFont(juce::FontOptions(26.f, juce::Font::bold));
-	g.drawText("A-01", 20, 10, 80, 34, juce::Justification::centredLeft);
-	g.setColour(kDim);
-	g.setFont(juce::FontOptions(12.f));
-	g.drawText("8-bit CPU synth + step sequencer emulation  |  Starsky Carr", 90, 10, 400, 34, juce::Justification::centredLeft);
+    float scale=getWidth()>0?(float)getWidth()/kW:.9f;
+    sequencerVisible_=visible;
+    logicalHeight_=visible?kH:566;
+    if(getWidth()==0)if(auto* d=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        scale=juce::jmin(scale,(float)(d->userArea.getWidth()-80)/kW,(float)(d->userArea.getHeight()-100)/logicalHeight_);
+    scale=juce::jlimit(.6f,1.5f,scale);
+    sequenceView_.setButtonText(visible?"Hide sequencer":"Show sequencer");
+    sequenceView_.setToggleState(visible,juce::dontSendNotification);
+    proc_.state.state.setProperty("uiSequencerVisible",visible,nullptr);
+    getConstrainer()->setFixedAspectRatio((double)kW/logicalHeight_);
+    setResizeLimits(768,juce::roundToInt(logicalHeight_*.6f),1920,juce::roundToInt(logicalHeight_*1.5f));
+    setSize(juce::roundToInt(kW*scale),juce::roundToInt(logicalHeight_*scale));
+    resized();root_.repaint();
+}
 
-	for (auto& [r, name] : sections_)
-	{
-		g.setColour(kPanel); g.fillRoundedRectangle(r.toFloat(), 6.f);
-		g.setColour(kAccent); g.setFont(juce::FontOptions(12.f, juce::Font::bold));
-		g.drawText(name, r.getX() + 10, r.getY() + 4, r.getWidth() - 20, 16, juce::Justification::centredLeft);
-	}
+void A01Editor::paint(juce::Graphics& g) { g.fillAll(kBg); }
 
-	// LCD-style waveform display
-	g.setColour(kLcd); g.fillRoundedRectangle(scopeArea_.toFloat(), 4.f);
-	{
-		juce::Path p;
-		const float w = (float)scopeArea_.getWidth() - 12, h = (float)scopeArea_.getHeight() - 12;
-		const float x0 = (float)scopeArea_.getX() + 6, yc = (float)scopeArea_.getCentreY();
-		for (int i = 0; i < 256; ++i)
-		{
-			const float x = x0 + w * i / 255.f, y = yc - scope_[(size_t)i] / 128.f * h * 0.5f;
-			if (i == 0) p.startNewSubPath(x, y); else p.lineTo(x, y);
-		}
-		g.setColour(kLcdInk); g.strokePath(p, juce::PathStrokeType(1.5f));
-	}
+void A01Editor::paintPanel(juce::Graphics& g)
+{
+    yg8surface::panel(g,{10,8,(float)kW-20,(float)logicalHeight_-16});
+    for(auto p:{juce::Point<float>(32,30),{(float)kW-32,30},{32,(float)logicalHeight_-30},{(float)kW-32,(float)logicalHeight_-30}})
+        yg8surface::screw(g,p.x,p.y);
+    g.setColour(kInk); g.setFont(juce::FontOptions("Arial",43.f,juce::Font::bold|juce::Font::italic));
+    g.drawText("OCTET",58,18,174,49,juce::Justification::centredLeft);
+    g.setColour(juce::Colour(0xffb69530)); g.fillRect(60,67,158,3);
+    g.setColour(kInk); g.setFont(juce::FontOptions("Arial",12.f,juce::Font::bold|juce::Font::italic));
+    g.drawText("by Starsky Carr",60,73,150,17,juce::Justification::centredLeft);
+    g.setFont(look_.font(16,true)); g.drawText("8-BIT GENERATOR",242,24,180,22,juce::Justification::centredLeft);
+    g.setFont(look_.font(13)); g.setColour(kDim);
+    g.drawText("SYNTHESIZER + 16-STEP SEQUENCER",242,49,190,20,juce::Justification::centredLeft);
+    g.setFont(look_.font(13,true)); g.drawText("PRESET",946,27,56,30,juce::Justification::centredLeft);
 
-	g.setFont(juce::FontOptions(11.f));
-	for (int r = 0; r < 5; ++r)
-	{
-		g.setColour(kDim);
-		g.drawText(kStepRows[r], 20, steps_[0].v[(size_t)r].getY(), 50, 22, juce::Justification::centredLeft);
-	}
-	g.drawText("Switch", 20, steps_[0].sw.getY(), 50, 22, juce::Justification::centredLeft);
-	for (int i = 0; i < 16; ++i)
-	{
-		const auto r = stepLeds_[(size_t)i].toFloat();
-		const bool on = i == shownStep_;
-		g.setColour(on ? kAccent : juce::Colour(0xff3a3c40));
-		g.fillRoundedRectangle(r, 3.f);
-		g.setColour(on ? kBg : kInk);
-		g.setFont(juce::FontOptions(12.f, juce::Font::bold));
-		g.drawText(juce::String(i + 1), r, juce::Justification::centred);
-	}
+    for(auto& [r,name]:sections_) {
+        g.setColour(kInk);g.setFont(look_.font(19,true));
+        g.drawText(name,r.getX(),r.getY(),r.getWidth(),23,juce::Justification::centredLeft);
+        g.setColour(kInk.withAlpha(.28f));g.drawHorizontalLine(r.getY()+25,(float)r.getX(),(float)r.getRight());
+    }
+    g.setColour(kInk.withAlpha(.24f));
+    for(int x:{376,812})g.drawVerticalLine(x,105.f,236.f);
+    if(sequencerVisible_){for(int x:{376,812})g.drawVerticalLine(x,249.f,348.f);}
+    else g.drawVerticalLine(624,249.f,376.f);
+
+    // Recessed phosphor scope, using the same warm palette as the other instruments.
+    yg8surface::well(g,scopeArea_.toFloat(),7);
+    auto inner=scopeArea_.reduced(7).toFloat();
+    {juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(inner.toNearestInt());
+        g.setColour(kLcdInk.withAlpha(.07f));
+        for(float x=inner.getX();x<inner.getRight();x+=24)g.drawVerticalLine((int)x,inner.getY(),inner.getBottom());
+        for(float y=inner.getY();y<inner.getBottom();y+=10)g.drawHorizontalLine((int)y,inner.getX(),inner.getRight());
+        juce::Path trace;float cy=inner.getCentreY();
+        for(int i=0;i<256;++i){float x=inner.getX()+inner.getWidth()*i/255.f,y=cy-scope_[(size_t)i]/128.f*inner.getHeight()*.42f;
+            if(i==0)trace.startNewSubPath(x,y);else trace.lineTo(x,y);}
+        g.setColour(kLcdInk.withAlpha(.08f));g.strokePath(trace,juce::PathStrokeType(5));
+        g.setColour(kLcdInk);g.strokePath(trace,juce::PathStrokeType(1.25f));
+    }
+    if(sequencerVisible_) {
+    // All step values sit in a single dark strip, with live green/gold bar fills.
+    yg8surface::well(g,{34,438,1212,222},10);
+    g.setFont(look_.font(13,true));g.setColour(kIvory);
+    g.drawText("STEP",46,446,43,20,juce::Justification::centredLeft);
+    g.drawText("STATE",46,471,43,20,juce::Justification::centredLeft);
+    for(int r=0;r<5;++r)g.drawText(kStepRows[r],46,steps_[0].v[(size_t)r].getY(),43,28,juce::Justification::centredLeft);
+    for(int i=0;i<16;++i){auto r=stepLeds_[(size_t)i].toFloat();const bool on=i==shownStep_;
+        yg8surface::lamp(g,{r.getX()+10,r.getCentreY()},14,on?kStepGreen:kIvory,on);
+        g.setColour(on?kStepGreen:kIvory);g.setFont(look_.font(14,true));
+        g.drawText(juce::String(i+1),r.translated(12,0),juce::Justification::centred);
+    }
+    }
+    const float shift=sequencerVisible_?0.f:-284.f;
+    yg8surface::well(g,{34,671+shift,1212,57},7);
+    yg8surface::well(g,{34,741+shift,1212,78},9);
+    g.setColour(kIvory);g.setFont(look_.font(15,true));
+    g.drawText("HARDWARE",48,750+(int)shift,77,24,juce::Justification::centredLeft);
+    g.setFont(look_.font(12));g.setColour(kIvory.withAlpha(.65f));
+    g.drawText("MIDI / SYSEX",48,783+(int)shift,77,22,juce::Justification::centredLeft);
 }
 
 void A01Editor::resized()
 {
-	sections_.clear();
-	preset_.setBounds(kW - 232, 14, 220, 26);
+    const float scale=juce::jmin((float)getWidth()/kW,(float)getHeight()/logicalHeight_);
+    root_.setBounds(0,0,kW,logicalHeight_);root_.setTransform(juce::AffineTransform::scale(scale));
+    sections_.clear();preset_.setBounds(1004,29,210,28);
+    sequenceView_.setBounds(1050,65,164,27);
+    scopeArea_={454,23,444,59};
+    auto section=[&](int x,int y,int w,const char* text){sections_.push_back({{x,y,w,116},text});};
+    auto placeKnob=[&](const char* id,int x,int y,int w=72){auto& k=*knobs_[id];
+        k.l.setBounds(x,y,w,18);k.s.setBounds(x,y+19,w,65);k.value.setBounds(x,y+84,w,17);};
+    auto placeChoice=[&](const char* id,int x,int y,int w){auto& c=*choices_[id];c.l.setBounds(x,y,w,18);c.c.setBounds(x,y+22,w,27);};
 
-	auto placeKnob = [&](const juce::String& id, int x, int y, int w = 72) {
-		auto& k = *knobs_[id];
-		k.l.setBounds(x, y, w, 16);
-		k.s.setBounds(x, y + 16, w, 74);
-	};
-	auto placeChoice = [&](const juce::String& id, int x, int y, int w = 100) {
-		auto& c = *choices_[id];
-		c.l.setBounds(x, y, w, 16);
-		c.c.setBounds(x, y + 16, w, 24);
-	};
-	auto section = [&](int x, int y, int w, int h, const char* name) { sections_.push_back({ { x, y, w, h }, name }); };
+    section(48,101,311,"OSCILLATOR");
+    placeChoice("wave",48,137,91);toggles_["portaSw"]->b.setBounds(48,197,105,26);
+    placeKnob("pw",144,137,68);placeKnob("portaTime",214,137,72);placeKnob("octave",290,137,68);
+    section(394,101,400,"FILTER");
+    placeChoice("filterType",394,137,103);
+    placeKnob("cutoff",503,137);placeKnob("reso",577,137);placeKnob("envMod",651,137,68);placeKnob("filterLfo",721,137,72);
+    section(830,101,402,"ENVELOPE");
+    placeChoice("envMode",830,137,93);
+    placeKnob("attack",930,137);placeKnob("decay",1004,137);placeKnob("sustain",1078,137);placeKnob("release",1152,137);
 
-	// hardware bar
-	{
-		const int y = 50;
-		section(12, y, kW - 24, 64, "HARDWARE");
-		hwDevice_.setBounds(100, y + 5, 210, 24);
-		hwChannel_.setBounds(316, y + 5, 70, 24);
-		hwDevId_.setBounds(392, y + 5, 80, 24);
-		hwSend_.setBounds(480, y + 5, 104, 24);
-		hwNotes_.setBounds(586, y + 5, 100, 24);
-		hwClock_.setBounds(688, y + 5, 100, 24);
-		hwStatus_.setBounds(796, y + 5, 370, 24);
-		hwTones_.setBounds(100, y + 35, 210, 24);
-		hwPatterns_.setBounds(316, y + 35, 210, 24);
-		hwPut_.setBounds(536, y + 35, 100, 24);
-		hwPutPat_.setBounds(642, y + 35, 110, 24);
-	}
+    for(const char* id:{"tempo","lastStep","shuffle"}){auto& k=*knobs_[id];k.s.setVisible(sequencerVisible_);k.l.setVisible(sequencerVisible_);k.value.setVisible(sequencerVisible_);}
+    for(const char* id:{"order","scale","offStep"}){choices_[id]->c.setVisible(sequencerVisible_);choices_[id]->l.setVisible(sequencerVisible_);}
+    for(const char* id:{"seqRun","seqHost"})toggles_[id]->b.setVisible(sequencerVisible_);
+    defaultPat_.setVisible(sequencerVisible_);
+    for(auto& step:steps_){step.sw.setVisible(sequencerVisible_);for(auto& value:step.v)value.setVisible(sequencerVisible_);}
+    if(sequencerVisible_) {
+    section(48,249,311,"LFO");
+    placeChoice("lfoWave",48,283,91);
+    placeKnob("lfoRate",144,283,68);placeKnob("lfoPitch",214,283,72);placeKnob("lfoPwm",290,283,68);
+    section(394,249,400,"SYSTEM / OUTPUT");
+    placeKnob("velSens",394,283);placeKnob("bend",474,283);placeKnob("masterTune",554,283);placeKnob("srReduce",634,283);placeKnob("outGain",714,283,80);
+    section(830,249,402,"PATTERN SETTINGS");
+    placeKnob("tempo",830,283);placeKnob("lastStep",916,283);placeKnob("shuffle",1002,283);
+    placeChoice("scale",1090,283,66);placeChoice("offStep",1166,283,66);
 
-	// four pages, as on the unit
-	const int top = 124, h1 = 176;
-	section(12, top, 330, h1, "OSC");
-	placeChoice("wave", 22, top + 24, 96); toggles_["portaSw"]->b.setBounds(22, top + 70, 110, 24);
-	placeKnob("pw", 124, top + 24, 68); placeKnob("portaTime", 194, top + 24, 68); placeKnob("octave", 264, top + 24, 68);
-	section(350, top, 400, h1, "FIL");
-	placeChoice("filterType", 358, top + 24, 110);   // wide enough for "Type 1 (LP)"
-	placeKnob("cutoff", 472, top + 24, 68); placeKnob("reso", 540, top + 24, 68); placeKnob("envMod", 608, top + 24, 68); placeKnob("filterLfo", 676, top + 24, 68);
-	section(758, top, 410, h1, "ENV");
-	placeChoice("envMode", 768, top + 24, 96);
-	placeKnob("attack", 872, top + 24); placeKnob("decay", 944, top + 24); placeKnob("sustain", 1016, top + 24); placeKnob("release", 1088, top + 24);
+    } else {
+        section(48,249,558,"LFO");
+        placeChoice("lfoWave",48,283,114);
+        placeKnob("lfoRate",206,283,80);placeKnob("lfoPitch",358,283,80);placeKnob("lfoPwm",510,283,80);
+        section(644,249,588,"SYSTEM / OUTPUT");
+        placeKnob("velSens",654,283,80);placeKnob("bend",774,283,80);placeKnob("masterTune",894,283,80);placeKnob("srReduce",1014,283,80);placeKnob("outGain",1134,283,80);
+    }
 
-	const int top2 = top + h1 + 8, h2 = 130;
-	section(12, top2, 330, h2, "LFO");
-	placeChoice("lfoWave", 22, top2 + 24, 96);
-	placeKnob("lfoPitch", 124, top2 + 24, 68); placeKnob("lfoRate", 194, top2 + 24, 68); placeKnob("lfoPwm", 264, top2 + 24, 68);
-	section(350, top2, 400, h2, "DISPLAY");
-	scopeArea_ = { 362, top2 + 24, 376, h2 - 34 };
-	section(758, top2, 410, h2, "SYSTEM / OUTPUT");
-	placeKnob("outGain", 772, top2 + 24); placeKnob("velSens", 848, top2 + 24); placeKnob("bend", 924, top2 + 24); placeKnob("masterTune", 1000, top2 + 24); placeKnob("srReduce", 1076, top2 + 24);
+    // Transport controls remain on metal, immediately above the pattern grid.
+    toggles_["seqRun"]->b.setBounds(48,401,80,28);
+    toggles_["seqHost"]->b.setBounds(136,401,138,28);
+    choices_["order"]->l.setBounds(306,404,75,22);choices_["order"]->c.setBounds(384,401,140,28);
+    defaultPat_.setBounds(1090,399,142,32);
 
-	// SEQ
-	const int sy = top2 + h2 + 8, sh = 250;
-	section(12, sy, kW - 24, sh, "SEQ");
-	toggles_["seqRun"]->b.setBounds(70, sy + 2, 70, 22);
-	toggles_["seqHost"]->b.setBounds(140, sy + 2, 120, 22);
-	defaultPat_.setBounds(kW - 160, sy + 2, 136, 22);
-	// pattern settings in one row: small knobs with the value beside them, then the choices
-	const std::pair<const char*, int> small[] = { { "tempo", 270 }, { "lastStep", 350 }, { "shuffle", 430 } };
-	for (const auto& [id, x] : small)
-	{
-		auto& k = *knobs_[id];
-		k.s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 34, 16);
-		k.l.setBounds(x, sy + 2, 76, 14); k.s.setBounds(x, sy + 16, 76, 28);
-	}
-	placeChoice("order", 520, sy + 2, 110); placeChoice("scale", 640, sy + 2, 70); placeChoice("offStep", 720, sy + 2, 80);
-	const int gx = 74, cw = (kW - 24 - gx - 8) / 16, gy = sy + 50;
-	for (int i = 0; i < 16; ++i)
-	{
-		const int x = gx + i * cw;
-		auto& s = steps_[(size_t)i];
-		stepLeds_[(size_t)i] = { x + 2, gy, cw - 6, 18 };
-		s.sw.setBounds(x, gy + 22, cw - 4, 22);
-		for (int r = 0; r < 5; ++r) s.v[(size_t)r].setBounds(x, gy + 48 + r * 30, cw - 4, 26);
-	}
-
-	const int ky = sy + sh + 8;
-	keyboard_.setBounds(12, ky, kW - 24, kH - ky - 10);
-	keyboard_.setKeyWidth((float)(kW - 24) / 43.f);
+    const int gx=96,cw=71;
+    for(int i=0;i<16;++i){int x=gx+i*cw;auto& s=steps_[(size_t)i];
+        stepLeds_[(size_t)i]={x,445,64,20};
+        s.sw.setBounds(x,470,65,25);
+        for(int r=0;r<5;++r)s.v[(size_t)r].setBounds(x,502+r*30,65,26);
+    }
+    const int shift=sequencerVisible_?0:-284;
+    keyboard_.setBounds(39,676+shift,1202,46);keyboard_.setKeyWidth(28.f);
+    hwDevice_.setBounds(135,751+shift,198,25);hwChannel_.setBounds(343,751+shift,70,25);hwDevId_.setBounds(423,751+shift,76,25);
+    hwSend_.setBounds(516,750+shift,102,26);hwNotes_.setBounds(628,750+shift,102,26);hwClock_.setBounds(740,750+shift,107,26);
+    hwStatus_.setBounds(862,751+shift,366,25);hwStatus_.setColour(juce::Label::textColourId,kAccent);
+    hwTones_.setBounds(135,785+shift,198,25);hwPatterns_.setBounds(343,785+shift,198,25);
+    hwPut_.setBounds(560,782+shift,116,32);hwPutPat_.setBounds(686,782+shift,124,32);
 }

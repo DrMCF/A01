@@ -5,6 +5,8 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <chrono>
+#include <cmath>
+#include <functional>
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 int main(int argc, char** argv)
@@ -100,13 +102,98 @@ int main(int argc, char** argv)
 	}
 	printf("rendered %.1fs in %.3fs CPU -> %.2f%% of one core\n", secs, cpu, 100 * cpu / secs);
 	printf("peak %.3f\n", out.getMagnitude(0, total));
+    for(int ch=0;ch<out.getNumChannels();++ch)for(int i=0;i<total;++i)
+        if(!std::isfinite(out.getSample(ch,i))){printf("NONFINITE AUDIO\n");return 1;}
+    if(out.getMagnitude(0,total)<=0.f){printf("SILENT AUDIO\n");return 1;}
 	juce::WavAudioFormat wav; juce::File f(argc > 3 ? argv[3] : "/tmp/plugin_test.wav"); f.deleteFile();
 	std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(new juce::FileOutputStream(f), sr, 2, 24, {}, 0));
 	w->writeFromAudioSampleBuffer(out, 0, total);
 	if (const char* snap = getenv("SNAP"))
 	{
 		std::unique_ptr<juce::AudioProcessorEditor> ed(p->createEditor());
-		juce::Thread::sleep(200); ed->setVisible(true);
+		ed->setVisible(true);
+        if(getenv("UIQA")) {
+            auto& proc=*dynamic_cast<A01Processor*>(p.get());
+            std::function<juce::Component*(juce::Component&,const juce::String&)> find;
+            find=[&](juce::Component& c,const juce::String& id)->juce::Component* {
+                if(c.getComponentID()==id)return &c;
+                for(auto* child:c.getChildren())if(auto* got=find(*child,id))return got;
+                return nullptr;
+            };
+            int failures=0,sliders=0;
+            for(auto* q:proc.getParameters())if(auto* r=dynamic_cast<juce::RangedAudioParameter*>(q)){
+                if(auto* sl=dynamic_cast<juce::Slider*>(find(*ed,r->getParameterID()))) {
+                    ++sliders;const float original=r->getValue();
+                    r->setValueNotifyingHost(.71f);
+                    const float target=r->convertFrom0to1(r->getValue());
+                    if(std::abs((float)sl->getValue()-target)>.01f){printf("HOST BINDING FAILED %s\n",r->getParameterID().toRawUTF8());++failures;}
+                    sl->setValue(r->convertFrom0to1(.29f),juce::sendNotificationSync);
+                    if(std::abs((float)sl->getValue()-r->convertFrom0to1(r->getValue()))>.01f){printf("UI BINDING FAILED %s\n",r->getParameterID().toRawUTF8());++failures;}
+                    r->setValueNotifyingHost(original);
+                }
+            }
+            if(sliders!=102){printf("SLIDER COUNT %d (expected 102)\n",sliders);++failures;}
+            juce::MemoryBlock before,after;proc.getStateInformation(before);
+            for(auto size:{juce::Point<int>(768,510),{1152,765},{1920,1275}}) {
+                ed->setSize(size.x,size.y);
+                std::function<void(juce::Component&)> check=[&](juce::Component& c) {
+                    for(auto* child:c.getChildren()) {
+                        if(child->isVisible()&&!dynamic_cast<juce::ResizableCornerComponent*>(child)) {
+                            auto r=child->getBoundsInParent().toFloat();
+                            if(!c.getLocalBounds().toFloat().expanded(1).contains(r)){printf("OUT OF BOUNDS %s\n",child->getComponentID().toRawUTF8());++failures;}
+                            check(*child);
+                        }
+                    }
+                };check(*ed);
+                printf("UI size %dx%d checked\n",size.x,size.y);
+            }
+            proc.getStateInformation(after);
+            if(before!=after){printf("RESIZE CHANGED PATCH\n");++failures;}
+            auto* view=dynamic_cast<juce::Button*>(find(*ed,"view-sequencer"));
+            if(!view){printf("MISSING SEQUENCER TOGGLE\n");return 1;}
+            std::vector<float> values;
+            for(auto* q:proc.getParameters())values.push_back(q->getValue());
+            const int fullWidth=ed->getWidth();
+            for(int cycle=0;cycle<3;++cycle){
+                view->onClick();
+                if(view->getToggleState()||std::abs((double)ed->getWidth()/ed->getHeight()-1280.0/566.0)>.01){printf("COMPACT SIZE FAILED\n");++failures;}
+                if(ed->getWidth()!=fullWidth){printf("TOGGLE CHANGED WIDTH\n");++failures;}
+                for(int i=1;i<=16;++i)if(auto* step=find(*ed,"s"+juce::String(i)+"_note"))if(step->isVisible()){printf("HIDDEN STEP VISIBLE\n");++failures;}
+                for(auto size:{juce::Point<int>(768,340),{1152,509},{1920,849}}){
+                    ed->setSize(size.x,size.y);
+                    std::function<void(juce::Component&)> checkCompact=[&](juce::Component& c){
+                        for(auto* child:c.getChildren())if(child->isVisible()&&!dynamic_cast<juce::ResizableCornerComponent*>(child)){
+                            if(!c.getLocalBounds().toFloat().expanded(1).contains(child->getBoundsInParent().toFloat())){printf("COMPACT CONTROL OUT OF BOUNDS\n");++failures;}
+                            checkCompact(*child);
+                        }
+                    };checkCompact(*ed);
+                }
+                if(cycle==0){
+                    juce::MemoryBlock saved;proc.getStateInformation(saved);
+                    std::unique_ptr<juce::AudioProcessor> restored(createPluginFilter());
+                    restored->setStateInformation(saved.getData(),(int)saved.getSize());
+                    std::unique_ptr<juce::AudioProcessorEditor> restoredEd(restored->createEditor());
+                    if(auto* rv=dynamic_cast<juce::Button*>(find(*restoredEd,"view-sequencer"))){if(rv->getToggleState()){printf("VIEW RESTORE FAILED\n");++failures;}}
+                    else ++failures;
+                }
+                view->onClick();
+                if(!view->getToggleState()||std::abs((double)ed->getWidth()/ed->getHeight()-1280.0/850.0)>.01){printf("FULL SIZE FAILED\n");++failures;}
+                int i=0;for(auto* q:proc.getParameters())if(q->getValue()!=values[(size_t)i++]){printf("TOGGLE CHANGED PARAMETER\n");++failures;}
+            }
+            printf("Sequencer toggle, compact resizing, saved view and patch preservation checked\n");
+            printf("UIQA %s: %d bound sliders\n",failures?"FAILED":"PASSED",sliders);
+            if(failures)return 1;
+        }
+        if(getenv("HIDESEQ")){
+            std::function<juce::Button*(juce::Component&)> findView=[&](juce::Component& c)->juce::Button*{
+                if(c.getComponentID()=="view-sequencer")return dynamic_cast<juce::Button*>(&c);
+                for(auto* child:c.getChildren())if(auto* found=findView(*child))return found;
+                return nullptr;
+            };
+            if(auto* view=findView(*ed))if(view->getToggleState())view->onClick();
+        }
+        const float scale=getenv("SCALE")?(float)atof(getenv("SCALE")):1.f;
+        ed->setSize(juce::roundToInt(1280*scale),juce::roundToInt((getenv("HIDESEQ")?566:850)*scale));
 		auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
 		juce::File pf(snap); pf.deleteFile(); juce::FileOutputStream os(pf); juce::PNGImageFormat png; png.writeImageToStream(img, os);
 	}

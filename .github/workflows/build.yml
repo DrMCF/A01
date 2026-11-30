@@ -20,13 +20,13 @@ jobs:
         run: |
           mkdir -p dist
           A=build/A01_artefacts/Release
-          codesign --force --deep -s - "$A/AU/A-01 Generator.component" "$A/VST3/A-01 Generator.vst3" "$A/Standalone/A-01 Generator.app"
-          ditto -c -k --keepParent "$A/AU/A-01 Generator.component" dist/A01-mac-AU.zip
-          ditto -c -k --keepParent "$A/VST3/A-01 Generator.vst3" dist/A01-mac-VST3.zip
-          ditto -c -k --keepParent "$A/Standalone/A-01 Generator.app" dist/A01-mac-App.zip
+          codesign --force --deep -s - "$A/AU/Starsky Octet.component" "$A/VST3/Starsky Octet.vst3" "$A/Standalone/Starsky Octet.app"
+          ditto -c -k --keepParent "$A/AU/Starsky Octet.component" dist/Octet-mac-AU.zip
+          ditto -c -k --keepParent "$A/VST3/Starsky Octet.vst3" dist/Octet-mac-VST3.zip
+          ditto -c -k --keepParent "$A/Standalone/Starsky Octet.app" dist/Octet-mac-App.zip
       - uses: actions/upload-artifact@v5
         with:
-          name: A01-macOS
+          name: Octet-macOS
           path: dist/*
 
   windows:
@@ -42,11 +42,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           $A = "build/A01_artefacts/Release"
-          Compress-Archive -Path "$A/VST3/A-01 Generator.vst3" -DestinationPath dist/A01-win-VST3.zip
-          Copy-Item "$A/Standalone/A-01 Generator.exe" "dist/A-01 Generator.exe"
+          Compress-Archive -Path "$A/VST3/Starsky Octet.vst3" -DestinationPath dist/Octet-win-VST3.zip
+          Copy-Item "$A/Standalone/Starsky Octet.exe" "dist/Starsky Octet.exe"
       - uses: actions/upload-artifact@v5
         with:
-          name: A01-Windows
+          name: Octet-Windows
           path: dist/*
 
   linux-test:

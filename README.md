@@ -1,4 +1,4 @@
-# A-01 Generator emulation
+# Starsky Octet
 
 A software version of the 8-bit CPU synth ("Generator") and 16-step sequencer in the **Roland A-01 Controller + Generator**. It builds as a standalone app (macOS .app and Windows .exe), VST3 and AU. JUCE 8.0.4, CMake. It also works as a hardware editor for a real A-01 over USB.
 
@@ -52,4 +52,4 @@ Tools: `a01_render out.wav [scale|waves|filter|types|env|lfo|porta|seq|order]` r
 ## Before release
 - "Roland" and "A-01" are Roland's names: get permission or rename the product. The factory presets here are original patches, not Roland's tones.
 - JUCE needs a GPL/AGPL source release or a commercial licence.
-- The panel graphics are placeholders.
+- The production Starsky brushed-metal panel is described in STYLING-0.3.0.md.

@@ -1,0 +1,10 @@
+{
+  "source": "Existing Starsky YG-8 0.6.2 production resources",
+  "sha256": {
+    "KnobBody.png": "937050afa5f39701cda390ab0ef8c87bb83b103fa5a1ed30c9c9144a446758a3",
+    "MetalFace.png": "a87e48936fb1ce1c15bac187b175d2093fd0de9a104a615f4f866fd93a0633dc",
+    "KeyCaps.png": "46e0e17edfd4f47175978264d657e2ff936286a711486a47c96f55617e72772f",
+    "BarlowCondensed-Medium.ttf": "262bd143292ce479ee0cd09a42b47ab173fca8e9c6eb5ed0b5c8a845bc371d17",
+    "BarlowCondensed-SemiBold.ttf": "7b619d14bc2327509a9ef32b0890f709626f7ecc9ff61191c2a4314c5499d2d9"
+  }
+}

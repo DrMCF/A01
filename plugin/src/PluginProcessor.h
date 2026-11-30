@@ -19,7 +19,7 @@ public:
 	juce::AudioProcessorEditor* createEditor() override;
 	bool hasEditor() const override { return true; }
 
-	const juce::String getName() const override { return "A-01 Generator"; }
+	const juce::String getName() const override { return "Starsky Octet"; }
 	bool acceptsMidi() const override { return true; }
 	bool producesMidi() const override { return false; }
 	double getTailLengthSeconds() const override { return 1.0; }
