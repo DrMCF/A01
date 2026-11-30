@@ -201,6 +201,33 @@ def tests_check2():
     return T
 
 
+def tests_filter():
+    """Every cutoff value, ~28 min, hands off. A saw on C2 is held while the cutoff steps 0..127 by SysEx, 0.35 s each.
+    LP at 17 resonance values, BP and HP at 9; plus a fast up/down sweep. One file per run (FF_*)."""
+    T = {}
+    CUT = sx.TEMP_TONE + 0x15
+    def cut(t, v): return (t, [0xF0] + sx.dt1(0x10, CUT, [v]) + [0xF7])
+    def steps(ft, reso):
+        ev = [(0.0, [0xB0, 121, 0]), (0.05, [0x90, 36, 100])]
+        ev += [cut(0.40 + (k - 1) * 0.35, k) for k in range(1, 128)]
+        end = 0.40 + 127 * 0.35
+        ev.append((end, [0x80, 36, 0]))
+        return ({'filterType': ft, 'cutoff': 0, 'reso': reso, '_tail': 0.3}, ev)
+    for r in list(range(0, 127, 8)) + [127]:
+        T[f'FF_t1_r{r:03d}'] = [steps(0, r)]
+    for ft in (1, 2):
+        for r in (0, 16, 32, 48, 64, 80, 96, 112, 127):
+            T[f'FF_t{ft + 1}_r{r:03d}'] = [steps(ft, r)]
+    # moving cutoff: up and down every 25 ms, LP reso 0 and 96
+    for r in (0, 96):
+        ev = [(0.0, [0xB0, 121, 0]), (0.05, [0x90, 36, 100])]
+        vals = list(range(0, 128)) + list(range(126, -1, -1))
+        ev += [cut(0.30 + i * 0.025, v) for i, v in enumerate(vals)]
+        ev.append((0.30 + len(vals) * 0.025 + 0.2, [0x80, 36, 0]))
+        T[f'FF_sweep_r{r:03d}'] = [({'filterType': 0, 'cutoff': 0, 'reso': r, '_tail': 0.3}, ev)]
+    return T
+
+
 def write_pattern(L, pat):
     """Temporary pattern: 16 steps of 16ths, Off Step = rest, no step cutoff/resonance."""
     B = sx.TEMP_PATTERN
@@ -292,7 +319,7 @@ def cmd_run(a):
     used_pattern = False
     L.out.send(mido.Message('control_change', control=121, value=0))
     try:
-        suite = {'full': tests_full, 'check': tests_check, 'check2': tests_check2}.get(a.suite, tests)()
+        suite = {'full': tests_full, 'check': tests_check, 'check2': tests_check2, 'filter': tests_filter}.get(a.suite, tests)()
         t_start = time.time()
         for name, parts in suite.items():
             if a.tests and not any(fnmatch.fnmatch(name, p) for p in a.tests):
@@ -444,7 +471,7 @@ def main():
     ap.add_argument('--in', dest='inp', type=lambda s: [int(x) for x in s.split(',')], default=[5, 6],
                     help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
-    ap.add_argument('--suite', default='basic', choices=['basic', 'full', 'check', 'check2'])
+    ap.add_argument('--suite', default='basic', choices=['basic', 'full', 'check', 'check2', 'filter'])
     a = ap.parse_args()
     {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest, 'autotest': cmd_autotest}[a.cmd](a)
 

@@ -83,6 +83,14 @@ int main(int argc, char** argv)
 			while (k < p.ev.size() && p.ev[k].first * sr <= i)
 			{
 				auto& b = p.ev[k].second; const int st = b[0] & 0xF0;
+				if (b[0] == 0xF0 && b.size() >= 14 && b[1] == 0x41 && b[7] == 0x12 && b[8] == 0x00 && b[9] == 0x20 && b[10] == 0x00)
+				{   // DT1 to the temporary tone: filter type / cutoff / resonance
+					const int a = b[11], v = b[12];
+					if (a == 0x14) P.tone.filterType = std::min(3, v);
+					else if (a == 0x15) P.tone.cutoff = v;
+					else if (a == 0x16) P.tone.reso = v;
+					e.setParams(P); ++k; continue;
+				}
 				if (st == 0x90 && b[2] > 0) e.noteOn(b[1], b[2]);
 				else if (st == 0x80 || st == 0x90) e.noteOff(b[1]);
 				else if (st == 0xE0) e.pitchBend(b[1] | (b[2] << 7));
