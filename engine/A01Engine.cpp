@@ -51,7 +51,9 @@ constexpr float kQ[3][9] = {
 	{ 1.11f, 1.26f, 1.46f, 1.75f, 2.22f, 2.72f, 3.26f, 4.22f, 16.00f },   // BP
 	{ 1.19f, 1.36f, 1.58f, 1.80f, 2.33f, 2.75f, 3.15f, 3.77f, 16.60f },   // HP
 };
-constexpr float kLpLeakLow = 0.07f, kLpLeakMid = 0.04f;   // LP lets the input through at about -23 dB (cutoff 2..8) / -28 dB (12..24), gone by 32
+// The unit's LP output carries a little of its own high-pass, inverted (measured 30 Nov on a slow saw sweep and the filter grids):
+// above the cutoff the slope runs smoothly into a floor about 33 dB down - no notch - and the passband is untouched
+constexpr float kLpLeak = 0.022f;
 constexpr int kFilterOS = 4;                              // SVF runs at 4x: the unit's filter has no extra dip near the top of the band
 constexpr float kPreEmph = 0.2f;                          // 3-tap pre-emphasis: cancels the up/down-sampling droop (within 0.5 dB to 13 kHz)
 constexpr float kLfoPwmMax = 0.52f;                       // PW steps per LFO PWM step (127 sweeps the full range)
@@ -338,15 +340,9 @@ float Engine::processSample()
 		const float inv = 1.f / (float)m::kFilterOS;   // average down
 		lpS *= inv; bpS *= inv; hpS *= inv;
 		if (std::abs(ic1_) > 50.f || std::abs(ic2_) > 50.f) { ic1_ = clampf(ic1_, -50.f, 50.f); ic2_ = clampf(ic2_, -50.f, 50.f); }
-		if (t.filterType == kType1)                                // low-pass (+ the unit's leakage at low cutoffs)
+		if (t.filterType == kType1)                                // low-pass + the unit's high-frequency floor
 		{
-			const float cc = clampf(c, 0.f, 127.f);
-			float leak = 0.f;
-			if (cc > 0.f && cc <= 8.f) leak = m::kLpLeakLow;
-			else if (cc > 8.f && cc < 12.f) leak = m::kLpLeakLow + (m::kLpLeakMid - m::kLpLeakLow) * (cc - 8.f) / 4.f;
-			else if (cc >= 12.f && cc <= 24.f) leak = m::kLpLeakMid;
-			else if (cc > 24.f && cc < 32.f) leak = m::kLpLeakMid * (32.f - cc) / 8.f;
-			y = lpS + leak * (osc - lpS);
+			y = lpS - m::kLpLeak * hpS;
 		}
 		else if (t.filterType == kType2) y = bpS;                   // band-pass, peak gain = Q (measured)
 		else y = hpS;                                              // high-pass
