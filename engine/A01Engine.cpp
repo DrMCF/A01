@@ -8,54 +8,45 @@ namespace a01 {
 // ------------------------------------------------------------------ measured on Starsky's A-01 (29 Nov 2026)
 namespace m {
 // Measured on Starsky's A-01 (FullCapture, 29 Nov 2026): cutoff (Hz) per filter type x resonance x cutoff value.
-constexpr int kCutPts = 22;
-constexpr float kCutX[kCutPts] = { 0.f, 2.f, 4.f, 6.f, 8.f, 12.f, 16.f, 20.f, 24.f, 32.f, 40.f, 48.f, 56.f, 64.f, 72.f, 80.f, 88.f, 96.f, 104.f, 112.f, 120.f, 127.f };
-constexpr float kResoX[9] = { 0.f, 16.f, 32.f, 48.f, 64.f, 80.f, 96.f, 112.f, 127.f };
-constexpr float kCutHz[3][9][kCutPts] = {
-	{ // LP
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1075.f, 1264.f, 1485.f, 2050.f, 2823.f, 3571.f, 4193.f, 5024.f, 5865.f, 6637.f, 7600.f, 8732.f, 10145.f, 12172.f, 15611.f, 16967.f },   // reso 0
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1063.f, 1245.f, 1461.f, 2009.f, 2758.f, 3444.f, 4005.f, 4923.f, 5539.f, 6296.f, 7228.f, 8323.f, 9359.f, 10783.f, 12629.f, 13872.f },   // reso 16
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1064.f, 1245.f, 1459.f, 2002.f, 2741.f, 3309.f, 3919.f, 4662.f, 5412.f, 6107.f, 6928.f, 7786.f, 8697.f, 9674.f, 11049.f, 11917.f },   // reso 32
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1061.f, 1238.f, 1443.f, 1963.f, 2665.f, 3288.f, 3888.f, 4625.f, 5203.f, 5806.f, 6602.f, 7371.f, 8173.f, 9052.f, 10043.f, 10960.f },   // reso 48
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1049.f, 1208.f, 1391.f, 1846.f, 2442.f, 3228.f, 3855.f, 4394.f, 5045.f, 5717.f, 6318.f, 7056.f, 7768.f, 8577.f, 9380.f, 10030.f },   // reso 64
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1023.f, 1183.f, 1370.f, 1833.f, 2447.f, 3263.f, 3717.f, 4318.f, 5061.f, 5823.f, 6423.f, 6784.f, 7590.f, 8380.f, 8706.f, 9103.f },   // reso 80
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1037.f, 1171.f, 1321.f, 1685.f, 2143.f, 2723.f, 3479.f, 4447.f, 5653.f, 6136.f, 6483.f, 6791.f, 7286.f, 7921.f, 8204.f, 8409.f },   // reso 96
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1007.f, 1250.f, 1461.f, 1997.f, 2495.f, 3002.f, 3463.f, 4024.f, 4553.f, 5106.f, 5570.f, 6100.f, 6649.f, 7086.f, 7532.f, 7837.f },   // reso 112
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 781.f, 1007.f, 1250.f, 1461.f, 1997.f, 2495.f, 3002.f, 3463.f, 4024.f, 4553.f, 5106.f, 5570.f, 6100.f, 6649.f, 7086.f, 7967.f, 7967.f },   // reso 127
-	},
-	{ // BP
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1083.f, 1336.f, 1605.f, 2159.f, 2820.f, 3447.f, 4042.f, 4754.f, 5424.f, 6111.f, 6837.f, 7510.f, 8143.f, 8795.f, 9382.f, 9774.f },   // reso 0
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1071.f, 1332.f, 1631.f, 2161.f, 2705.f, 3314.f, 3944.f, 4626.f, 5320.f, 5933.f, 6658.f, 7381.f, 8029.f, 8834.f, 9347.f, 9778.f },   // reso 16
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1072.f, 1337.f, 1612.f, 2143.f, 2669.f, 3260.f, 3853.f, 4510.f, 5172.f, 5824.f, 6498.f, 7246.f, 7871.f, 8601.f, 9224.f, 9723.f },   // reso 32
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1069.f, 1315.f, 1572.f, 2094.f, 2698.f, 3204.f, 3795.f, 4428.f, 5039.f, 5652.f, 6300.f, 6966.f, 7634.f, 8273.f, 8992.f, 9568.f },   // reso 48
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1057.f, 1281.f, 1571.f, 2097.f, 2612.f, 3153.f, 3752.f, 4276.f, 4888.f, 5523.f, 6071.f, 6705.f, 7354.f, 8001.f, 8661.f, 9189.f },   // reso 64
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1031.f, 1260.f, 1561.f, 2072.f, 2583.f, 3127.f, 3669.f, 4215.f, 4817.f, 5385.f, 5970.f, 6456.f, 7097.f, 7787.f, 8258.f, 8624.f },   // reso 80
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1045.f, 1260.f, 1529.f, 2045.f, 2572.f, 3092.f, 3540.f, 4143.f, 4687.f, 5214.f, 5708.f, 6228.f, 6747.f, 7321.f, 7785.f, 8148.f },   // reso 96
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1014.f, 1255.f, 1462.f, 1989.f, 2480.f, 2987.f, 3428.f, 3964.f, 4490.f, 5019.f, 5454.f, 5951.f, 6463.f, 6864.f, 7271.f, 7596.f },   // reso 112
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 789.f, 1014.f, 1255.f, 1462.f, 1989.f, 2480.f, 2987.f, 3428.f, 3964.f, 4490.f, 5019.f, 5454.f, 5951.f, 6463.f, 6864.f, 7691.f, 7691.f },   // reso 127
-	},
-	{ // HP
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 959.f, 1233.f, 1436.f, 2014.f, 2517.f, 3075.f, 3542.f, 4142.f, 4770.f, 5203.f, 5932.f, 6398.f, 6940.f, 7422.f, 7962.f, 8093.f },   // reso 0
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 938.f, 1186.f, 1458.f, 2042.f, 2516.f, 3107.f, 3586.f, 4097.f, 4670.f, 5266.f, 5823.f, 6471.f, 6994.f, 7524.f, 7985.f, 8415.f },   // reso 16
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 975.f, 1194.f, 1442.f, 1959.f, 2393.f, 3076.f, 3601.f, 4138.f, 4602.f, 5243.f, 5866.f, 6473.f, 6963.f, 7563.f, 7997.f, 8525.f },   // reso 32
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 1001.f, 1204.f, 1461.f, 2005.f, 2447.f, 2975.f, 3506.f, 4112.f, 4571.f, 5238.f, 5756.f, 6368.f, 6894.f, 7499.f, 8100.f, 8610.f },   // reso 48
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 994.f, 1211.f, 1441.f, 1952.f, 2472.f, 3012.f, 3534.f, 4043.f, 4543.f, 5089.f, 5592.f, 6256.f, 6806.f, 7355.f, 7925.f, 8374.f },   // reso 64
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 958.f, 1223.f, 1481.f, 1943.f, 2434.f, 2965.f, 3470.f, 3962.f, 4399.f, 4969.f, 5558.f, 6101.f, 6624.f, 7159.f, 7774.f, 8113.f },   // reso 80
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 947.f, 1206.f, 1415.f, 1889.f, 2403.f, 2907.f, 3323.f, 3881.f, 4236.f, 4834.f, 5272.f, 5832.f, 6394.f, 6882.f, 7349.f, 7782.f },   // reso 96
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 909.f, 1149.f, 1372.f, 1863.f, 2297.f, 2792.f, 3219.f, 3702.f, 4115.f, 4656.f, 5071.f, 5587.f, 6084.f, 6552.f, 6882.f, 7211.f },   // reso 112
-		{ 0.f, 110.f, 220.f, 360.f, 500.f, 720.f, 909.f, 1149.f, 1372.f, 1863.f, 2297.f, 2792.f, 3219.f, 3702.f, 4115.f, 4656.f, 5071.f, 5587.f, 6084.f, 6552.f, 6882.f, 7211.f },   // reso 127
-	},
+// ---- Filter, measured 30 Nov at every cutoff value (held C2 saw, LP x17 / BP x9 / HP x9 resonance values):
+// one Chamberlin state-variable filter at 48 kHz feeds all three types. Its coefficient is F = (cutoff + 0.5) / 127
+// (cutoff 127 = about 7.9 kHz; the brightness above that comes from the filter running at 48 kHz), damping 1/Q from
+// kDamp, band-pass peak gain = Q. The LP output carries a little of the high-pass, inverted (kLpLeakT).
+// Cutoff 0 and 1 are silent, except HP with resonance, which then passes flat at kHpOpenDb.
+constexpr float kFilterRate = 48000.f;
+constexpr float kDampX[17] = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127 };
+constexpr float kDamp[17]  = { 0.963f, 0.932f, 0.855f, 0.804f, 0.727f, 0.688f, 0.613f, 0.552f, 0.482f, 0.432f, 0.406f, 0.396f, 0.368f, 0.368f, 0.327f, 0.235f, 0.020f };
+constexpr float kLeakX[13] = { 2, 4, 8, 12, 16, 24, 32, 48, 64, 80, 96, 112, 127 };
+constexpr float kLpLeakT[17][13] = {
+	{ 0.039f, 0.039f, 0.033f, 0.032f, 0.028f, 0.019f, 0.015f, 0.018f, 0.011f, 0.009f, 0.005f, 0.004f, 0.000f },
+	{ 0.035f, 0.037f, 0.036f, 0.032f, 0.027f, 0.023f, 0.016f, 0.014f, 0.015f, 0.009f, 0.008f, 0.012f, 0.012f },
+	{ 0.040f, 0.040f, 0.036f, 0.029f, 0.025f, 0.021f, 0.016f, 0.011f, 0.014f, 0.008f, 0.006f, 0.008f, 0.010f },
+	{ 0.039f, 0.039f, 0.036f, 0.029f, 0.027f, 0.022f, 0.014f, 0.012f, 0.013f, 0.013f, 0.008f, 0.010f, 0.014f },
+	{ 0.037f, 0.040f, 0.036f, 0.028f, 0.030f, 0.023f, 0.021f, 0.011f, 0.012f, 0.010f, 0.003f, 0.002f, 0.014f },
+	{ 0.034f, 0.034f, 0.036f, 0.034f, 0.030f, 0.021f, 0.018f, 0.009f, 0.016f, 0.012f, 0.012f, 0.006f, 0.022f },
+	{ 0.036f, 0.038f, 0.038f, 0.034f, 0.031f, 0.024f, 0.020f, 0.009f, 0.016f, 0.012f, 0.007f, 0.007f, 0.013f },
+	{ 0.045f, 0.039f, 0.039f, 0.034f, 0.031f, 0.024f, 0.016f, 0.010f, 0.014f, 0.012f, 0.005f, 0.009f, 0.020f },
+	{ 0.047f, 0.045f, 0.036f, 0.035f, 0.029f, 0.026f, 0.021f, 0.013f, 0.011f, 0.011f, 0.007f, 0.009f, 0.014f },
+	{ 0.045f, 0.046f, 0.044f, 0.039f, 0.034f, 0.025f, 0.019f, 0.018f, 0.010f, 0.017f, 0.011f, 0.015f, 0.000f },
+	{ 0.044f, 0.049f, 0.042f, 0.040f, 0.042f, 0.041f, 0.035f, 0.027f, 0.002f, 0.040f, 0.022f, 0.032f, 0.000f },
+	{ 0.051f, 0.051f, 0.055f, 0.051f, 0.052f, 0.053f, 0.045f, 0.069f, 0.015f, 0.067f, 0.043f, 0.040f, 0.000f },
+	{ 0.058f, 0.058f, 0.063f, 0.060f, 0.059f, 0.072f, 0.067f, 0.094f, 0.057f, 0.099f, 0.063f, 0.032f, 0.000f },
+	{ 0.064f, 0.064f, 0.060f, 0.074f, 0.074f, 0.084f, 0.090f, 0.108f, 0.093f, 0.127f, 0.092f, 0.025f, 0.000f },
+	{ 0.068f, 0.075f, 0.071f, 0.083f, 0.089f, 0.101f, 0.106f, 0.126f, 0.115f, 0.154f, 0.113f, 0.025f, 0.000f },
+	{ 0.057f, 0.058f, 0.103f, 0.113f, 0.092f, 0.117f, 0.122f, 0.145f, 0.121f, 0.176f, 0.124f, 0.034f, 0.007f },
+	{ 0.054f, 0.055f, 0.090f, 0.091f, 0.046f, 0.112f, 0.125f, 0.132f, 0.136f, 0.110f, 0.064f, 0.025f, 0.000f }
 };
-constexpr float kQ[3][9] = {
-	{ 0.81f, 0.95f, 1.17f, 1.45f, 1.90f, 2.32f, 2.48f, 3.80f, 16.00f },   // LP
-	{ 1.11f, 1.26f, 1.46f, 1.75f, 2.22f, 2.72f, 3.26f, 4.22f, 16.00f },   // BP
-	{ 1.19f, 1.36f, 1.58f, 1.80f, 2.33f, 2.75f, 3.15f, 3.77f, 16.60f },   // HP
+// HP output carries a little low-pass at high resonance (measured, resonance 80 and up): hp + kHpLeakT * lp
+constexpr float kHpLeakX[5] = { 64, 80, 96, 112, 127 };
+constexpr float kHpLeakT[5][13] = {
+	{ 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f },
+	{ -0.052f, -0.051f, -0.013f, 0.006f, 0.006f, -0.000f, -0.000f, -0.000f, -0.000f, -0.000f, -0.000f, -0.000f, -0.000f },
+	{ -0.019f, -0.030f, -0.030f, -0.016f, -0.002f, -0.002f, -0.000f, -0.001f, -0.001f, -0.001f, -0.001f, -0.000f, -0.000f },
+	{ -0.115f, -0.105f, -0.034f, -0.021f, -0.016f, -0.010f, -0.006f, -0.004f, -0.004f, -0.002f, -0.002f, -0.001f, -0.001f },
+	{ 0.081f, -0.003f, -0.040f, -0.040f, -0.015f, -0.015f, -0.015f, -0.012f, -0.012f, -0.005f, -0.003f, -0.003f, -0.004f },
 };
-// The unit's LP output carries a little of its own high-pass, inverted (measured 30 Nov on a slow saw sweep and the filter grids):
-// above the cutoff the slope runs smoothly into a floor about 33 dB down - no notch - and the passband is untouched
-constexpr float kLpLeak = 0.022f;
-constexpr int kFilterOS = 4;                              // SVF runs at 4x: the unit's filter has no extra dip near the top of the band
-constexpr float kPreEmph = 0.2f;                          // 3-tap pre-emphasis: cancels the up/down-sampling droop (within 0.5 dB to 13 kHz)
+constexpr float kHpOpenX[9]  = { 0, 16, 32, 48, 64, 80, 96, 112, 127 };
+constexpr float kHpOpenDb[9] = { -120.f, -9.8f, -13.0f, -9.6f, -11.5f, -9.8f, -6.9f, -7.3f, -6.0f };
 constexpr float kLfoPwmMax = 0.52f;                       // PW steps per LFO PWM step (127 sweeps the full range)
 constexpr float kPulseDc = 0.774f;                         // share of the pulse's DC offset that reaches the output (measured)
 //                      // PW 127 still sounds, 22 dB below the square (measured)
@@ -97,14 +88,6 @@ static float interp1(const float* xs, const float* ys, int n, float x)
 }
 
 // cutoff value (0..127, fractional) + resonance (0..127) -> Hz, per filter type (0 LP, 1 BP, 2 HP); bilinear in the tables
-static float cutoffHz(int type, float c, float reso)
-{
-	c = clampf(c, 0.f, 127.f); reso = clampf(reso, 0.f, 127.f);
-	int k = 0; while (k < 7 && reso > m::kResoX[k + 1]) ++k;
-	const float t = (reso - m::kResoX[k]) / (m::kResoX[k + 1] - m::kResoX[k]);
-	const float a = interp1(m::kCutX, m::kCutHz[type][k], m::kCutPts, c), b = interp1(m::kCutX, m::kCutHz[type][k + 1], m::kCutPts, c);
-	return a + t * (b - a);
-}
 
 static double interpLog(const float* xs, const float* ys, int n, float x)
 {
@@ -114,7 +97,21 @@ static double interpLog(const float* xs, const float* ys, int n, float x)
 	return ys[n - 1];
 }
 
-static float filterQ(int type, float reso) { return interp1(m::kResoX, m::kQ[type], 9, clampf(reso, 0.f, 127.f)); }
+static float interpHpLeak(float reso, float c)
+{
+	int k = 0; while (k < 3 && reso > m::kHpLeakX[k + 1]) ++k;
+	const float u = clampf((reso - m::kHpLeakX[k]) / (m::kHpLeakX[k + 1] - m::kHpLeakX[k]), 0.f, 1.f);
+	const float a = interp1(m::kLeakX, m::kHpLeakT[k], 13, c), b = interp1(m::kLeakX, m::kHpLeakT[k + 1], 13, c);
+	return a + u * (b - a);
+}
+
+static float interpLeak(float reso, float c)
+{
+	int k = 0; while (k < 15 && reso > m::kDampX[k + 1]) ++k;
+	const float u = clampf((reso - m::kDampX[k]) / (m::kDampX[k + 1] - m::kDampX[k]), 0.f, 1.f);
+	const float a = interp1(m::kLeakX, m::kLpLeakT[k], 13, c), b = interp1(m::kLeakX, m::kLpLeakT[k + 1], 13, c);
+	return a + u * (b - a);
+}
 
 static inline float polyBlep(double t, double dt)
 {
@@ -128,13 +125,15 @@ Engine::Engine() { held_.reserve(16); sustained_.reserve(16); seqEvents_.reserve
 void Engine::prepare(double hostRate)
 {
 	hostRate_ = hostRate;
+	filtDiv_ = std::max(1, (int)std::lround(hostRate / m::kFilterRate));   // 88.2/96 kHz -> 2, 176.4/192 -> 4
+	filtRate_ = hostRate / filtDiv_; fltRate_ = -1.0;
 	reset();
 }
 
 void Engine::reset()
 {
 	held_.clear(); sustained_.clear(); gate_ = false; stage_ = kIdle; env_ = 0; gateAmp_ = 0;
-	ic1_ = ic2_ = 0; for (int i = 0; i < 3; ++i) cplX_[i] = cplY_[i] = 0; phase_ = 0;
+	svLp_ = svBp_ = filtAcc_ = filtOut_ = filtPrev_ = 0; filtCnt_ = 0; for (int i = 0; i < 3; ++i) cplX_[i] = cplY_[i] = 0; phase_ = 0;
 	seqRunning_ = prevRun_ = false; seqNote_ = -1; gateOffBeat_ = -1; tieHold_ = false;
 	for (auto& o : ccAbs_) o = -1;
 	cc71_ = cc74_ = 64;
@@ -311,48 +310,63 @@ float Engine::processSample()
 			}
 	}
 
-	// --- state-variable filter: one 2-pole SVF, Type 1 = LP, Type 2 = BP, Type 3 = HP
+	// --- filter: one Chamberlin SVF at 48 kHz (measured), Type 1 = LP, Type 2 = BP, Type 3 = HP
 	float y = osc;
 	if (t.filterType != kFilterOff)
 	{
-		// depths work in whole cutoff steps: value / 4, so 127 -> 31 steps (measured: LFO 127 on cutoff 32 bottoms out at step 1, still sounding)
+		// depths work in whole cutoff steps: value / 4, so 127 -> 31 steps (measured)
 		const float envAmt = (float)(clampi(t.envMod, 0, 127) >> 2) * env_;
 		const float lfoAmt = (float)(clampi(t.filterLfo, 0, 127) >> 2) * lfoOut_;
-		const float cBase = scaleReg((float)t.cutoff, cc74_) + envAmt;   // knob + step + envelope: below step 1 the unit is silent
-		const float c = cBase < 1.f ? cBase : std::max(cBase + lfoAmt, 1.f);       // the LFO alone never mutes it (measured: bottoms out at step 1)
-		const int rv = clampi((int)std::lround(scaleReg((float)t.reso, cc71_)), 0, 127);
-		const int ft = t.filterType;   // 0 LP, 1 BP, 2 HP
-		const float fc = std::min(cutoffHz(ft, c, (float)rv), (float)(fs * 0.45));
-		const float q = filterQ(ft, (float)rv);
-		const double fsF = fs * m::kFilterOS;
-		const float g = (float)std::tan(M_PI * std::max(fc, 0.f) / fsF), k = 1.f / q;
-		const float a1 = 1.f / (1.f + g * (g + k)), a2 = g * a1, a3 = g * a2;
-		float lpS = 0, bpS = 0, hpS = 0;
-		const float pre = -m::kPreEmph * oscZ2_ + (1.f + 2.f * m::kPreEmph) * oscZ1_ - m::kPreEmph * osc;
-		for (int os = 0; os < m::kFilterOS; ++os)
+		const float reg = scaleReg((float)t.cutoff, cc74_);                    // knob, CC 74 and step value
+		const float cBase = reg + envAmt;
+		// silent below step 2 (measured: cutoff 0 and 1 are silent; when Env Mod brings it down it cuts out as the
+		// envelope's share falls below one step)
+		const bool closed = (envAmt > 0.f ? reg + std::ceil(envAmt) : reg) < 2.f;
+		const float c = std::max(cBase + lfoAmt, 1.f);                         // the LFO alone never closes it
+		const float rv = (float)clampi((int)std::lround(scaleReg((float)t.reso, cc71_)), 0, 127);
+		const float damp = interp1(m::kDampX, m::kDamp, 17, rv);
+		// coefficient at the unit's 48 kHz; at other rates the same cutoff frequency
+		const float F48 = std::min(1.f, (c + 0.5f * (1.f - rv / 127.f)) / 127.f);   // the +0.5 offset fades out with resonance (measured: at 127 the resonance sits on F = cutoff / 127)
+		if (F48 != filtF48_ || filtRate_ != fltRate_)
 		{
-			const float in = prevOsc_ + (pre - prevOsc_) * (float)(os + 1) / (float)m::kFilterOS;   // linear interpolation up
-			const float v3 = in - ic2_, v1 = a1 * ic1_ + a2 * v3, v2 = ic2_ + a2 * ic1_ + a3 * v3;
-			ic1_ = 2.f * v1 - ic1_; ic2_ = 2.f * v2 - ic2_;
-			lpS += v2; bpS += v1; hpS += in - k * v1 - v2;
+			filtF48_ = F48; fltRate_ = filtRate_;
+			const double fcHz = m::kFilterRate / M_PI * std::asin(0.5 * F48);
+			filtF_ = (float)std::min(1.0, 2.0 * std::sin(M_PI * std::min(fcHz, filtRate_ / 6.0) / filtRate_));
 		}
-		prevOsc_ = pre;
-		const float inv = 1.f / (float)m::kFilterOS;   // average down
-		lpS *= inv; bpS *= inv; hpS *= inv;
-		if (std::abs(ic1_) > 50.f || std::abs(ic2_) > 50.f) { ic1_ = clampf(ic1_, -50.f, 50.f); ic2_ = clampf(ic2_, -50.f, 50.f); }
-		if (t.filterType == kType1)                                // low-pass + the unit's high-frequency floor
+		// run at the rate nearest 48 kHz (every filtDiv_ host samples), linear interpolation back up
+		filtAcc_ += osc;
+		if (++filtCnt_ >= filtDiv_)
 		{
-			y = lpS - m::kLpLeak * hpS;
+			const float x = filtAcc_ / (float)filtDiv_; filtAcc_ = 0.f; filtCnt_ = 0;
+			svLp_ += filtF_ * svBp_;
+			const float hp = x - svLp_ - damp * svBp_;
+			svBp_ += filtF_ * hp;
+			if (std::abs(svBp_) > 8.f) svBp_ = std::copysign(8.f + std::tanh(std::abs(svBp_) - 8.f), svBp_);   // bound self-oscillation
+			if (std::abs(svLp_) > 16.f) svLp_ = clampf(svLp_, -16.f, 16.f);
+			float o;
+			if (t.filterType == kType1)
+			{
+				const float leak = interpLeak(rv, c);
+				o = svLp_ - leak * hp;
+			}
+			else if (t.filterType == kType2) o = svBp_;
+			else
+			{
+				const float hl = rv > 64.f ? interpHpLeak(rv, c) : 0.f;
+				o = hp + hl * svLp_;
+			}
+			filtPrev_ = filtOut_; filtOut_ = o;
 		}
-		else if (t.filterType == kType2) y = bpS;                   // band-pass, peak gain = Q (measured)
-		else y = hpS;                                              // high-pass
+		y = filtDiv_ == 1 ? filtOut_ : filtPrev_ + (filtOut_ - filtPrev_) * (float)(filtCnt_ + 1) / (float)filtDiv_;
 		if (std::abs(y) > 1.5f) y = std::copysign(1.5f + std::tanh(std::abs(y) - 1.5f), y);   // bound big resonant peaks only
-		// the unit works in whole cutoff steps and step 0 is silence, for every type (measured, also when Env Mod falls back to 0)
-		cutGate_ += ((cBase < 1.f ? 0.f : 1.f) - cutGate_) * 0.02f;
+		float gate = 1.f;
+		if (closed)
+			gate = (t.filterType == kType3 && rv > 0.f) ? std::pow(10.f, interp1(m::kHpOpenX, m::kHpOpenDb, 9, std::max(rv, 16.f)) / 20.f) : 0.f;
+		if (closed && t.filterType == kType3 && rv > 0.f) y = osc;                // HP with resonance passes the input flat
+		cutGate_ += (gate - cutGate_) * 0.02f;
 		y *= cutGate_;
 	}
 
-	oscZ2_ = oscZ1_; oscZ1_ = osc;
 
 	// --- VCA x velocity
 	const float velScale = 1.f - (p_.velSens / 127.f) * (1.f - (velocity_ - 1) / 126.f);   // measured: (vel-1)/126

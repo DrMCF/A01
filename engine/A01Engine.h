@@ -160,7 +160,10 @@ private:
 	double lfoPh_ = 0; float lfoOut_ = 0, rnd_ = 0; uint32_t rng_ = 22222;
 
 	// state-variable filter (TPT form)
-	float ic1_ = 0, ic2_ = 0, prevOsc_ = 0, oscZ1_ = 0, oscZ2_ = 0;
+	float svLp_ = 0, svBp_ = 0;                   // Chamberlin SVF state
+	float filtAcc_ = 0, filtOut_ = 0, filtPrev_ = 0, filtF_ = 0, filtF48_ = -1.f;
+	int filtCnt_ = 0, filtDiv_ = 1;
+	double filtRate_ = 48000.0, fltRate_ = -1.0;
 	int ctrlDiv_ = 0;
 	float fcSmooth_ = 0;
 
