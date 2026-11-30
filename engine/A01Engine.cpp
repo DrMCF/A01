@@ -126,7 +126,7 @@ void Engine::reset()
 {
 	held_.clear(); sustained_.clear(); gate_ = false; stage_ = kIdle; env_ = 0; gateAmp_ = 0;
 	ic1_ = ic2_ = 0; for (int i = 0; i < 3; ++i) cplX_[i] = cplY_[i] = 0; phase_ = 0;
-	seqRunning_ = prevRun_ = false; seqNote_ = -1; gateOffBeat_ = -1;
+	seqRunning_ = prevRun_ = false; seqNote_ = -1; gateOffBeat_ = -1; tieHold_ = false;
 	for (auto& o : ccAbs_) o = -1;
 }
 
@@ -411,21 +411,36 @@ void Engine::seqTrigger(long long k)
 	if (idx < 0) return;
 	curStep_ = idx;
 	const Step& s = p_.pat.steps[(size_t)idx];
-	if (s.sw == kStepOff) return;   // rest: previous note already released by its gate
 	const double L = stepBeats(p_.pat.scale);
-	const int nxt = orderedStep(k + 1);
-	const bool nextTie = nxt >= 0 && p_.pat.steps[(size_t)nxt].sw == kStepTie;
-	const bool legato = s.sw == kStepTie && seqNote_ >= 0;
+	// Tie = Gate Time 101% (manual): the tied step's note holds over into the next step.
+	// Next step a note -> it plays legato (no retrigger); next step a rest -> the note ends just after the rest starts.
+	const bool fromTie = tieHold_ && seqNote_ >= 0;
+	tieHold_ = false;
+	if (s.sw == kStepOff)
+	{
+		if (fromTie) gateOffBeat_ = beat_ + 0.01 * L;
+		return;   // rest: an untied previous note was already released by its gate
+	}
+	const bool legato = fromTie;
 	stepCutOfs_ = clampi(s.cutoff, -64, 63); stepResOfs_ = clampi(s.reso, -64, 63);
 	const int prev = seqNote_;
 	seqNote_ = clampi(s.note, 0, 127);
 	if (legato) { targetPitch_ = (float)seqNote_; if (!p_.tone.portaSw) pitch_ = targetPitch_; }
 	else startNote(seqNote_, clampi(s.velocity, 1, 127), true);
 	gate_ = true;
-	gateOffBeat_ = nextTie ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;
+	tieHold_ = s.sw == kStepTie;
+	gateOffBeat_ = tieHold_ ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;   // a tie holds until the next step decides
 	const int at = evOffset_ + evSample_;
-	if (prev >= 0 && (!legato || prev != seqNote_)) seqEvents_.push_back({ at, false, prev, 0, 0, 0, legato });
-	if (!legato || prev != seqNote_) seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, legato });
+	if (legato)
+	{
+		// overlap: new note on before the old note off, so the unit plays it legato too
+		if (prev != seqNote_) { seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, true }); if (prev >= 0) seqEvents_.push_back({ at, false, prev, 0, 0, 0, true }); }
+	}
+	else
+	{
+		if (prev >= 0) seqEvents_.push_back({ at, false, prev, 0, 0, 0, false });
+		seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, false });
+	}
 }
 
 void Engine::seqProcessSample()
@@ -466,7 +481,7 @@ void Engine::render(float* left, float* right, int numSamples)
 	}
 	if (!run && prevRun_)
 	{
-		seqRunning_ = false; gateOffBeat_ = -1;
+		seqRunning_ = false; gateOffBeat_ = -1; tieHold_ = false;
 		if (seqNote_ >= 0) { seqEvents_.push_back({ evOffset_, false, seqNote_, 0, 0, 0, false }); seqNote_ = -1; }
 		stepCutOfs_ = stepResOfs_ = 0;
 		if (held_.empty()) gateOff();

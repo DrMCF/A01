@@ -157,6 +157,58 @@ def tests_full():
     return T
 
 
+def tests_check():
+    """Short check (~2 min): ties on the unit's own sequencer, and whether CC 71/73/74/75 are absolute or relative."""
+    T = {}
+    def P(settings, events, tail=0.3):
+        st = dict(settings); st['_tail'] = tail; return (st, events)
+    def CCp(cc, v, settings):   # reset controllers, send the CC, then play a note
+        ev = [(0.0, [0xB0, 121, 0])]
+        if cc is not None: ev.append((0.03, [0xB0, cc, v]))
+        return P(settings, ev + N(0.15, 48, 0.8))
+    lp = {'filterType': 0}
+    T['K_cc74'] = [CCp(None, 0, {**lp, 'cutoff': 20}), CCp(74, 64, {**lp, 'cutoff': 20}), CCp(74, 84, {**lp, 'cutoff': 20}),
+                   CCp(None, 0, {**lp, 'cutoff': 100}), CCp(74, 64, {**lp, 'cutoff': 100})]
+    T['K_cc71'] = [CCp(None, 0, {**lp, 'cutoff': 40, 'reso': 0}), CCp(71, 64, {**lp, 'cutoff': 40, 'reso': 0}), CCp(71, 110, {**lp, 'cutoff': 40, 'reso': 0})]
+    T['K_cc73'] = [CCp(None, 0, {'attack': 0}), CCp(73, 64, {'attack': 0}), CCp(73, 96, {'attack': 0})]
+    T['K_cc75'] = [CCp(None, 0, {'decay': 0, 'sustain': 0}), CCp(75, 64, {'decay': 0, 'sustain': 0}), CCp(75, 96, {'decay': 0, 'sustain': 0})]
+    # ties: the unit's own sequencer, 16ths at 120 bpm, started with MIDI Start + clock (unit: SYSTEM MIDI Clock = Auto)
+    #        1   2    3   4    5    6    7   8    9   10   11   12  13-16
+    sw   = [1,  2,   1,  2,   0,   2,   1,  0,   1,  2,   2,   1,  0, 0, 0, 0]
+    note = [48, 50,  52, 53,  55,  57,  57, 60,  60, 60,  62,  64, 48, 48, 48, 48]
+    pat = {'sw': sw, 'note': note, 'gate': [50] * 16, 'vel': [100] * 16}
+    clock = [(0.0, [0xFA])] + [(i * 60 / 120 / 24, [0xF8]) for i in range(1, 24 * 9)] + [(9 * 0.5, [0xFC])]
+    T['K_ties'] = [P({'attack': 64, 'decay': 72, 'sustain': 40, 'release': 16, '_pattern': pat}, clock, 0.6)]
+    return T
+
+
+def write_pattern(L, pat):
+    """Temporary pattern: 16 steps of 16ths, Off Step = rest, no step cutoff/resonance."""
+    B = sx.TEMP_PATTERN
+    L.write(B + 0x0000, [2, 15, 0, 0])
+    L.write(B + 0x1000, pat['sw'])
+    L.write(B + 0x1100, [x for n in pat['note'] for x in (n >> 4, n & 15)])
+    L.write(B + 0x1200, pat['vel'])
+    L.write(B + 0x1300, pat['gate'])
+    L.write(B + 0x1400, [0x0F] * 32)
+    L.write(B + 0x1500, [0x0F] * 32)
+    time.sleep(0.2)
+
+
+def restore_temp_pattern(L):
+    """Re-send the temporary pattern from the newest bulk dump."""
+    import glob
+    files = sorted(glob.glob(os.path.join(sx.DUMPS, 'bulk_*.syx')))
+    if not files: return
+    d = open(files[-1], 'rb').read(); i = 0
+    while i < len(d):
+        j = d.index(0xF7, i)
+        p = sx.parse_dt1(d[i + 1:j])
+        if p and (p[0] >> 16) == 0x0040:
+            L.write(p[0], list(p[1]))
+        i = j + 1
+
+
 def pick_audio(name):
     import sounddevice as sd
     for i, d in enumerate(sd.query_devices()):
@@ -218,9 +270,10 @@ def cmd_run(a):
     mapping = {k: {'offset': v[0]} for k, v in sx.TONE_GUESS.items()}
     os.makedirs(os.path.join(HERE, 'captures'), exist_ok=True)
     orig = sx.latest_bulk_tone()
+    used_pattern = False
     L.out.send(mido.Message('control_change', control=121, value=0))
     try:
-        suite = tests_full() if a.suite == 'full' else tests()
+        suite = {'full': tests_full, 'check': tests_check}.get(a.suite, tests)()
         t_start = time.time()
         for name, parts in suite.items():
             if a.tests and not any(fnmatch.fnmatch(name, p) for p in a.tests):
@@ -229,7 +282,9 @@ def cmd_run(a):
             L.out.send(mido.Message('control_change', control=121, value=0))
             audio, meta = [], []
             for settings, events in parts:
-                apply_tone(L, orig, mapping, settings)
+                if '_pattern' in settings:
+                    write_pattern(L, settings['_pattern']); used_pattern = True
+                apply_tone(L, orig, mapping, {k: v for k, v in settings.items() if k != '_pattern'})
                 if '_tail' in settings:
                     dur = max(t for t, _ in events) + settings['_tail']
                 else:
@@ -249,10 +304,16 @@ def cmd_run(a):
                     meta.append({'settings': dec, 'events': events, 'seconds': dur})
                 else:
                     meta.append({'settings': {**BASE, **{k: v for k, v in settings.items() if k != '_tail'}}, 'events': events, 'seconds': dur})
+                if '_pattern' in settings and float(np.max(np.abs(x))) < 1e-3:
+                    print('   NOTE: no sound - the unit did not start from MIDI Start/clock', flush=True)
             sf.write(os.path.join(HERE, 'captures', f'{name}.wav'), np.concatenate(audio), SR, subtype='FLOAT')
             json.dump(meta, open(os.path.join(HERE, 'captures', f'{name}.json'), 'w'), indent=1)
     finally:
+        L.out.send(mido.Message.from_bytes([0xFC]))
+        L.out.send(mido.Message('control_change', control=121, value=0))
         L.out.send(mido.Message('control_change', control=123, value=0))
+        if used_pattern:
+            restore_temp_pattern(L); print('temporary pattern set back from the last bulk dump')
         L.write(sx.TEMP_TONE, orig)
         print('temporary tone set back to user tone 1')
 
@@ -364,7 +425,7 @@ def main():
     ap.add_argument('--in', dest='inp', type=lambda s: [int(x) for x in s.split(',')], default=[5, 6],
                     help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
-    ap.add_argument('--suite', default='basic', choices=['basic', 'full'])
+    ap.add_argument('--suite', default='basic', choices=['basic', 'full', 'check'])
     a = ap.parse_args()
     {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest, 'autotest': cmd_autotest}[a.cmd](a)
 

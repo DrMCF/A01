@@ -171,6 +171,7 @@ private:
 	long long nextK_ = 0;        // next step counter to trigger
 	int curStep_ = 0, seqNote_ = -1;
 	double gateOffBeat_ = -1;
+	bool tieHold_ = false;   // the last step was a tie and its note is still held
 	bool gateHeld_ = false;
 	uint32_t seqRng_ = 12345;
 	std::vector<SeqEvent> seqEvents_;
