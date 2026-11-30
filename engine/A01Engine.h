@@ -100,7 +100,7 @@ public:
 	void pitchBend(int value14);          // 0..16383
 	void modWheel(int v) { modWheel_ = v; }
 	void hold(bool on);
-	void controlOffset(int cc, int value); // CC 71-77: absolute values for reso, release, attack, cutoff, decay, LFO rate, LFO depth
+	void controlOffset(int cc, int value); // CC 71/74: offsets (64 = none); CC 72, 73, 75, 76, 77: absolute values
 	void resetControllers();
 	void allNotesOff();
 
@@ -139,7 +139,8 @@ private:
 	bool havePitch_ = false;
 	float bend_ = 0;
 	int modWheel_ = 0;
-	int ccAbs_[7] = { -1, -1, -1, -1, -1, -1, -1 };   // CC 71..77 values (-1 = use the tone)
+	int ccAbs_[7] = { -1, -1, -1, -1, -1, -1, -1 };   // CC 72, 73, 75, 76, 77 absolute values (-1 = use the tone)
+	int ccOfs_[2] = { 0, 0 };                         // CC 71 / 74 offsets (value - 64)
 	int ccBase_[7] = {};                              // tone value when the CC arrived; editing the parameter drops the CC
 	int ccVal(int cc, int toneVal) const { const int i = cc - 71; return (ccAbs_[i] >= 0 && ccBase_[i] == toneVal) ? ccAbs_[i] : toneVal; }
 	int stepCutOfs_ = 0, stepResOfs_ = 0;

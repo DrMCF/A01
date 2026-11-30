@@ -128,6 +128,7 @@ void Engine::reset()
 	ic1_ = ic2_ = 0; for (int i = 0; i < 3; ++i) cplX_[i] = cplY_[i] = 0; phase_ = 0;
 	seqRunning_ = prevRun_ = false; seqNote_ = -1; gateOffBeat_ = -1; tieHold_ = false;
 	for (auto& o : ccAbs_) o = -1;
+	ccOfs_[0] = ccOfs_[1] = 0;
 }
 
 // ------------------------------------------------------------------ MIDI
@@ -165,7 +166,9 @@ void Engine::pitchBend(int v14) { bend_ = (float)(v14 - 8192) / 8192.f * (float)
 
 void Engine::controlOffset(int cc, int value)
 {
-	// CC 71-77 set the value absolutely (measured on CC 72, 76, 77); it holds until the parameter is edited or controllers reset
+	// measured: CC 71 (reso) and 74 (cutoff) are offsets (64 = no change, as the unit's sequencer sends them);
+	// CC 72, 73, 75, 76, 77 set the value absolutely until that parameter is edited or controllers reset
+	if (cc == 71 || cc == 74) { ccOfs_[cc == 71 ? 0 : 1] = clampi(value, 0, 127) - 64; return; }
 	if (cc < 71 || cc > 77) return;
 	const Tone& t = p_.tone;
 	const int base[7] = { t.reso, t.release, t.attack, t.cutoff, t.decay, t.lfoRate, t.lfoPitch };
@@ -305,9 +308,9 @@ float Engine::processSample()
 		// depths work in whole cutoff steps: value / 4, so 127 -> 31 steps (measured: LFO 127 on cutoff 32 bottoms out at step 1, still sounding)
 		const float envAmt = (float)(clampi(t.envMod, 0, 127) >> 2) * env_;
 		const float lfoAmt = (float)(clampi(t.filterLfo, 0, 127) >> 2) * lfoOut_;
-		const float cBase = (float)(ccVal(74, t.cutoff) + stepCutOfs_) + envAmt;   // knob + step + envelope: below step 1 the unit is silent
+		const float cBase = (float)(t.cutoff + ccOfs_[1] + stepCutOfs_) + envAmt;   // knob + step + envelope: below step 1 the unit is silent
 		const float c = cBase < 1.f ? cBase : std::max(cBase + lfoAmt, 1.f);       // the LFO alone never mutes it (measured: bottoms out at step 1)
-		const int rv = clampi(ccVal(71, t.reso) + stepResOfs_, 0, 127);
+		const int rv = clampi(t.reso + ccOfs_[0] + stepResOfs_, 0, 127);
 		const int ft = t.filterType;   // 0 LP, 1 BP, 2 HP
 		const float fc = std::min(cutoffHz(ft, c, (float)rv), (float)(fs * 0.45));
 		const float q = filterQ(ft, (float)rv);
@@ -412,8 +415,9 @@ void Engine::seqTrigger(long long k)
 	curStep_ = idx;
 	const Step& s = p_.pat.steps[(size_t)idx];
 	const double L = stepBeats(p_.pat.scale);
-	// Tie = Gate Time 101% (manual): the tied step's note holds over into the next step.
-	// Next step a note -> it plays legato (no retrigger); next step a rest -> the note ends just after the rest starts.
+	// Tie (Gate Time 101%), measured on the unit's own sequencer: the tied note carries on through the next step.
+	// That step's pitch is ignored (no retrigger); its gate - or its own tie - decides when the note ends.
+	// A rest after a tie ends the note just after the rest starts.
 	const bool fromTie = tieHold_ && seqNote_ >= 0;
 	tieHold_ = false;
 	if (s.sw == kStepOff)
@@ -421,26 +425,22 @@ void Engine::seqTrigger(long long k)
 		if (fromTie) gateOffBeat_ = beat_ + 0.01 * L;
 		return;   // rest: an untied previous note was already released by its gate
 	}
-	const bool legato = fromTie;
+	if (fromTie)
+	{
+		tieHold_ = s.sw == kStepTie;
+		gateOffBeat_ = tieHold_ ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;
+		return;
+	}
 	stepCutOfs_ = clampi(s.cutoff, -64, 63); stepResOfs_ = clampi(s.reso, -64, 63);
 	const int prev = seqNote_;
 	seqNote_ = clampi(s.note, 0, 127);
-	if (legato) { targetPitch_ = (float)seqNote_; if (!p_.tone.portaSw) pitch_ = targetPitch_; }
-	else startNote(seqNote_, clampi(s.velocity, 1, 127), true);
+	startNote(seqNote_, clampi(s.velocity, 1, 127), true);
 	gate_ = true;
 	tieHold_ = s.sw == kStepTie;
 	gateOffBeat_ = tieHold_ ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;   // a tie holds until the next step decides
 	const int at = evOffset_ + evSample_;
-	if (legato)
-	{
-		// overlap: new note on before the old note off, so the unit plays it legato too
-		if (prev != seqNote_) { seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, true }); if (prev >= 0) seqEvents_.push_back({ at, false, prev, 0, 0, 0, true }); }
-	}
-	else
-	{
-		if (prev >= 0) seqEvents_.push_back({ at, false, prev, 0, 0, 0, false });
-		seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, false });
-	}
+	if (prev >= 0) seqEvents_.push_back({ at, false, prev, 0, 0, 0, false });
+	seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, false });
 }
 
 void Engine::seqProcessSample()

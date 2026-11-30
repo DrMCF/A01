@@ -182,6 +182,25 @@ def tests_check():
     return T
 
 
+def tests_check2():
+    """CC 74 and step-cutoff scaling (~1 min), measured against a static cutoff sweep on the unit itself."""
+    T = {}
+    def P(settings, events, tail=0.3):
+        st = dict(settings); st['_tail'] = tail; return (st, events)
+    def CCp(v, settings):
+        ev = [(0.0, [0xB0, 121, 0])] + ([(0.03, [0xB0, 74, v])] if v is not None else [])
+        return P(settings, ev + N(0.15, 48, 0.6))
+    lp = {'filterType': 0}
+    T['K2_static'] = [CCp(None, {**lp, 'cutoff': c}) for c in list(range(0, 128, 8)) + [127]]
+    T['K2_cc74'] = [CCp(v, {**lp, 'cutoff': 20}) for v in (0, 32, 48, 56, 72, 84, 96, 112, 127)] + \
+                   [CCp(v, {**lp, 'cutoff': 64}) for v in (16, 32, 48, 80, 96, 112)]
+    cut = [255, 0, 16, 32, 48, 56, 64, 72, 80, 96, 112, 127, 255, 64, 255, 255]
+    pat = {'sw': [1] * 16, 'note': [48] * 16, 'gate': [95] * 16, 'vel': [100] * 16, 'cut': cut}
+    clock = [(0.0, [0xFA])] + [(i * 60 / 120 / 24, [0xF8]) for i in range(1, 24 * 9)] + [(9 * 0.5, [0xFC])]
+    T['K2_stepcut'] = [P({**lp, 'cutoff': 40, '_pattern': pat}, clock, 0.6)]
+    return T
+
+
 def write_pattern(L, pat):
     """Temporary pattern: 16 steps of 16ths, Off Step = rest, no step cutoff/resonance."""
     B = sx.TEMP_PATTERN
@@ -190,7 +209,7 @@ def write_pattern(L, pat):
     L.write(B + 0x1100, [x for n in pat['note'] for x in (n >> 4, n & 15)])
     L.write(B + 0x1200, pat['vel'])
     L.write(B + 0x1300, pat['gate'])
-    L.write(B + 0x1400, [0x0F] * 32)
+    L.write(B + 0x1400, [x for v in pat.get('cut', [255] * 16) for x in (v >> 4, v & 15)])
     L.write(B + 0x1500, [0x0F] * 32)
     time.sleep(0.2)
 
@@ -273,7 +292,7 @@ def cmd_run(a):
     used_pattern = False
     L.out.send(mido.Message('control_change', control=121, value=0))
     try:
-        suite = {'full': tests_full, 'check': tests_check}.get(a.suite, tests)()
+        suite = {'full': tests_full, 'check': tests_check, 'check2': tests_check2}.get(a.suite, tests)()
         t_start = time.time()
         for name, parts in suite.items():
             if a.tests and not any(fnmatch.fnmatch(name, p) for p in a.tests):
@@ -425,7 +444,7 @@ def main():
     ap.add_argument('--in', dest='inp', type=lambda s: [int(x) for x in s.split(',')], default=[5, 6],
                     help='Scarlett inputs the PHONES jack goes into, e.g. 5,6 (L,R)')
     ap.add_argument('--tests', nargs='*')
-    ap.add_argument('--suite', default='basic', choices=['basic', 'full', 'check'])
+    ap.add_argument('--suite', default='basic', choices=['basic', 'full', 'check', 'check2'])
     a = ap.parse_args()
     {'list': cmd_list, 'level': cmd_level, 'run': cmd_run, 'writetest': cmd_writetest, 'autotest': cmd_autotest}[a.cmd](a)
 
