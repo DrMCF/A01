@@ -79,6 +79,13 @@ constexpr float kLfoDepthT[17] = { 0.f, 0.03f, 0.1225f, 0.184f, 0.245f, 0.3675f,
 static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 static inline int clampi(int x, int lo, int hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
+// CC 74 / 71 and step values (measured on the unit): above 64 move the matching fraction of the way from the tone's
+// value up to 127, below 64 the matching fraction of the way down to 0
+static float scaleReg(float base, int v)
+{
+	return v >= 64 ? base + (127.f - base) * (float)(v - 64) / 63.f : base * (float)v / 64.f;
+}
+
 static float interp1(const float* xs, const float* ys, int n, float x)
 {
 	if (x <= xs[0]) return ys[0];
@@ -128,7 +135,7 @@ void Engine::reset()
 	ic1_ = ic2_ = 0; for (int i = 0; i < 3; ++i) cplX_[i] = cplY_[i] = 0; phase_ = 0;
 	seqRunning_ = prevRun_ = false; seqNote_ = -1; gateOffBeat_ = -1; tieHold_ = false;
 	for (auto& o : ccAbs_) o = -1;
-	ccOfs_[0] = ccOfs_[1] = 0;
+	cc71_ = cc74_ = 64;
 }
 
 // ------------------------------------------------------------------ MIDI
@@ -168,7 +175,8 @@ void Engine::controlOffset(int cc, int value)
 {
 	// measured: CC 71 (reso) and 74 (cutoff) are offsets (64 = no change, as the unit's sequencer sends them);
 	// CC 72, 73, 75, 76, 77 set the value absolutely until that parameter is edited or controllers reset
-	if (cc == 71 || cc == 74) { ccOfs_[cc == 71 ? 0 : 1] = clampi(value, 0, 127) - 64; return; }
+	if (cc == 71) { cc71_ = clampi(value, 0, 127); return; }
+	if (cc == 74) { cc74_ = clampi(value, 0, 127); return; }
 	if (cc < 71 || cc > 77) return;
 	const Tone& t = p_.tone;
 	const int base[7] = { t.reso, t.release, t.attack, t.cutoff, t.decay, t.lfoRate, t.lfoPitch };
@@ -308,9 +316,9 @@ float Engine::processSample()
 		// depths work in whole cutoff steps: value / 4, so 127 -> 31 steps (measured: LFO 127 on cutoff 32 bottoms out at step 1, still sounding)
 		const float envAmt = (float)(clampi(t.envMod, 0, 127) >> 2) * env_;
 		const float lfoAmt = (float)(clampi(t.filterLfo, 0, 127) >> 2) * lfoOut_;
-		const float cBase = (float)(t.cutoff + ccOfs_[1] + stepCutOfs_) + envAmt;   // knob + step + envelope: below step 1 the unit is silent
+		const float cBase = scaleReg((float)t.cutoff, cc74_) + envAmt;   // knob + step + envelope: below step 1 the unit is silent
 		const float c = cBase < 1.f ? cBase : std::max(cBase + lfoAmt, 1.f);       // the LFO alone never mutes it (measured: bottoms out at step 1)
-		const int rv = clampi(t.reso + ccOfs_[0] + stepResOfs_, 0, 127);
+		const int rv = clampi((int)std::lround(scaleReg((float)t.reso, cc71_)), 0, 127);
 		const int ft = t.filterType;   // 0 LP, 1 BP, 2 HP
 		const float fc = std::min(cutoffHz(ft, c, (float)rv), (float)(fs * 0.45));
 		const float q = filterQ(ft, (float)rv);
@@ -425,13 +433,15 @@ void Engine::seqTrigger(long long k)
 		if (fromTie) gateOffBeat_ = beat_ + 0.01 * L;
 		return;   // rest: an untied previous note was already released by its gate
 	}
+	// step cutoff/resonance go to the same register as CC 74/71; a step with no value keeps the last one (measured)
+	if (s.cutoff != kStepNone) cc74_ = clampi(s.cutoff + 64, 0, 127);
+	if (s.reso != kStepNone) cc71_ = clampi(s.reso + 64, 0, 127);
 	if (fromTie)
 	{
 		tieHold_ = s.sw == kStepTie;
 		gateOffBeat_ = tieHold_ ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;
 		return;
 	}
-	stepCutOfs_ = clampi(s.cutoff, -64, 63); stepResOfs_ = clampi(s.reso, -64, 63);
 	const int prev = seqNote_;
 	seqNote_ = clampi(s.note, 0, 127);
 	startNote(seqNote_, clampi(s.velocity, 1, 127), true);
@@ -440,7 +450,7 @@ void Engine::seqTrigger(long long k)
 	gateOffBeat_ = tieHold_ ? -1 : beat_ + L * clampi(s.gate, 1, 100) / 100.0;   // a tie holds until the next step decides
 	const int at = evOffset_ + evSample_;
 	if (prev >= 0) seqEvents_.push_back({ at, false, prev, 0, 0, 0, false });
-	seqEvents_.push_back({ at, true, seqNote_, s.velocity, stepCutOfs_, stepResOfs_, false });
+	seqEvents_.push_back({ at, true, seqNote_, s.velocity, s.cutoff, s.reso, false });
 }
 
 void Engine::seqProcessSample()
@@ -483,7 +493,7 @@ void Engine::render(float* left, float* right, int numSamples)
 	{
 		seqRunning_ = false; gateOffBeat_ = -1; tieHold_ = false;
 		if (seqNote_ >= 0) { seqEvents_.push_back({ evOffset_, false, seqNote_, 0, 0, 0, false }); seqNote_ = -1; }
-		stepCutOfs_ = stepResOfs_ = 0;
+		cc71_ = cc74_ = 64;
 		if (held_.empty()) gateOff();
 	}
 	prevRun_ = run;

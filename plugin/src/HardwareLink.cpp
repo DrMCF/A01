@@ -229,8 +229,8 @@ void HardwareLink::applyPattern(const PatternRaw& p)
 		if (has(3)) setParam(step(s, "vel"), (float)juce::jlimit(1, 127, (int)p.vel[i]));
 		if (has(4)) setParam(step(s, "gate"), (float)p.gate[i]);
 		const int cut = (p.cut[j] << 4) | p.cut[j + 1], res = (p.res[j] << 4) | p.res[j + 1];
-		if (has(5)) setParam(step(s, "cut"), cut > 127 ? 0.f : (float)(cut - 64));
-		if (has(6)) setParam(step(s, "res"), res > 127 ? 0.f : (float)(res - 64));
+		if (has(5)) setParam(step(s, "cut"), cut > 127 ? -65.f : (float)(cut - 64));   // FF = no value (--)
+		if (has(6)) setParam(step(s, "res"), res > 127 ? -65.f : (float)(res - 64));
 	}
 	applying_ = false;
 }
@@ -253,7 +253,7 @@ HardwareLink::PatternRaw HardwareLink::patternFromParams() const
 		p.gate[i] = (uint8)juce::jlimit(1, 100, paramInt(step(s, "gate")));
 		auto ofs = [&](const char* f, std::array<uint8, 32>& a) {
 			const int v = paramInt(step(s, f));
-			const int stored = v == 0 ? 0xFF : juce::jlimit(0, 127, v + 64);   // 0 offset = no step value (FF)
+			const int stored = v < -64 ? 0xFF : juce::jlimit(0, 127, v + 64);   // -- = no step value (FF); 0 = explicit 64
 			a[j] = (uint8)(stored >> 4); a[j + 1] = (uint8)(stored & 15);
 		};
 		ofs("cut", p.cut); ofs("res", p.res);
@@ -430,8 +430,8 @@ void HardwareLink::addSeqEvent(int pos, bool on, int note, int velocity, int cut
 	if (on)
 	{
 		// the unit's own sequencer sends per-step cutoff/resonance as relative CC 74 / 71 (64 = no change)
-		outBuf_.addEvent(juce::MidiMessage::controllerEvent(ch, 74, juce::jlimit(0, 127, 64 + cutOfs)), pos);
-		outBuf_.addEvent(juce::MidiMessage::controllerEvent(ch, 71, juce::jlimit(0, 127, 64 + resOfs)), pos);
+		if (cutOfs >= -64) outBuf_.addEvent(juce::MidiMessage::controllerEvent(ch, 74, juce::jlimit(0, 127, 64 + cutOfs)), pos);   // no value: send nothing, the unit keeps the last
+		if (resOfs >= -64) outBuf_.addEvent(juce::MidiMessage::controllerEvent(ch, 71, juce::jlimit(0, 127, 64 + resOfs)), pos);
 		outBuf_.addEvent(juce::MidiMessage::noteOn(ch, note, (uint8)juce::jlimit(1, 127, velocity)), pos);
 	}
 	else

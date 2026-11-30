@@ -78,8 +78,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 		l.add(std::make_unique<AudioParameterInt>(ParameterID{ ids::step(i, "note"), 1 }, p + "Key", 0, 127, defNotes[i], AudioParameterIntAttributes()
 			.withStringFromValueFunction([](int v, int) { return ids::noteName(v); })));
 		n(ids::step(i, "gate"), p + "Gate", 1, 100, 50);   // the unit stores 1-100 (factory pattern uses 30-98)
-		n(ids::step(i, "cut"), p + "Cutoff", -64, 63, 0);
-		n(ids::step(i, "res"), p + "Resonance", -64, 63, 0);
+		for (auto f : { "cut", "res" })   // -65 = no value on this step (the unit's FF): the previous step's value holds
+			l.add(std::make_unique<AudioParameterInt>(ParameterID{ ids::step(i, f), 1 }, p + (String(f) == "cut" ? "Cutoff" : "Resonance"), -65, 63, -65, AudioParameterIntAttributes()
+				.withStringFromValueFunction([](int v, int) { return v < -64 ? String("--") : String(v); })
+				.withValueFromStringFunction([](const String& s) { return s.trim().startsWith("-") && !s.trim().substring(1).containsAnyOf("0123456789") ? -65 : s.getIntValue(); })));
 		n(ids::step(i, "vel"), p + "Velocity", 1, 127, 100);
 	}
 	return l;

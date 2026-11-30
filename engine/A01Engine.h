@@ -23,6 +23,7 @@ enum FilterType { kType1 = 0, kType2, kType3, kFilterOff };          // FIL S1-S
 enum EnvMode { kEnv = 0, kGate };                                    // ENV S1-S2
 enum LfoWave { kSine = 0, kLfoSquare, kLfoSaw, kRandom };            // LFO S1-S4
 enum StepSwitch { kStepOff = 0, kStepOn, kStepTie };
+constexpr int kStepNone = -65;   // step cutoff/resonance: no value on this step (stored FF on the unit) - the previous step's value holds
 enum Scale { kScale32 = 0, kScale16, kScale16T, kScale8T };           // panel order [32] [16] [16T] [8T]
 enum StepOrder { kNormal = 0, kEvenOdd, kOddOnly, kEvenOnly, kOddThenEven, kEvenThenOdd, kRandomOrder };
 enum OffStep { kRest = 0, kSkip };
@@ -56,8 +57,8 @@ struct Step
 	int sw = kStepOn;
 	int note = 48;          // 0-127
 	int gate = 50;          // 1-100 % (as stored on the unit)
-	int cutoff = 0;         // -64..+63, offset on the tone's cutoff (voiced: sent as relative CC 74 on the unit)
-	int reso = 0;           // -64..+63, offset on the tone's resonance (relative CC 71)
+	int cutoff = kStepNone; // -64..+63 (stored 0-127, 64 = the tone's value; sent as CC 74), or kStepNone
+	int reso = kStepNone;   // -64..+63 (CC 71), or kStepNone
 	int velocity = 100;     // 1-127
 };
 
@@ -140,10 +141,9 @@ private:
 	float bend_ = 0;
 	int modWheel_ = 0;
 	int ccAbs_[7] = { -1, -1, -1, -1, -1, -1, -1 };   // CC 72, 73, 75, 76, 77 absolute values (-1 = use the tone)
-	int ccOfs_[2] = { 0, 0 };                         // CC 71 / 74 offsets (value - 64)
+	int cc71_ = 64, cc74_ = 64;   // resonance / cutoff register (CC 71 / 74 and step values; 64 = the tone's own value)
 	int ccBase_[7] = {};                              // tone value when the CC arrived; editing the parameter drops the CC
 	int ccVal(int cc, int toneVal) const { const int i = cc - 71; return (ccAbs_[i] >= 0 && ccBase_[i] == toneVal) ? ccAbs_[i] : toneVal; }
-	int stepCutOfs_ = 0, stepResOfs_ = 0;
 	double phase_ = 0;           // oscillator phase 0..1
 	uint32_t noiseRng_ = 0x1234567u;
 	double noiseRate_ = 0; float nHpB_ = 0, nHpA_ = 0, nLpB_ = 0, nLpA_ = 0, nX1_ = 0, nH1_ = 0, nH2_ = 0, nL1_ = 0;

@@ -45,7 +45,7 @@ int main(int argc, char** argv)
 		expect("scale (16)", get("scale"), a01::kScale16); expect("lastStep", get("lastStep"), 16);
 		expect("step1 note E3", get("s1_note"), 0x34); expect("step2 note", get("s2_note"), 0x40); expect("step4 note", get("s4_note"), 0x37);
 		expect("step5 switch tie", get("s5_sw"), 2); expect("step1 vel", get("s1_vel"), 0x7A); expect("step1 gate", get("s1_gate"), 0x62);
-		expect("step1 cut (none)", get("s1_cut"), 0);
+		expect("step1 cut (none = --)", get("s1_cut"), -65);
 		auto names = proc.hardware.unitToneNames();
 		printf("  unit tones: %s\n", names.joinIntoString(" | ").toRawUTF8());
 		fails += names[1] == "Soft Saw Lead" && names[15] == "Noise Shower" ? 0 : 1;
