@@ -500,11 +500,20 @@ void Engine::render(float* left, float* right, int numSamples)
 	hostPpq_ += beatInc_ * numSamples;   // expected position for the next sub-block of this host block
 
 	const float gain = std::pow(10.f, p_.outGainDb / 20.f);
+	const bool srOn = p_.srReduceHz < 47900.f && p_.srReduceHz < hostRate_;
+	const double srStep = std::max(250.0, (double)p_.srReduceHz) / hostRate_;
+	if (!srOn) srPhase_ = 1.0;
 	for (int i = 0; i < numSamples; ++i)
 	{
 		evSample_ = i;
 		if (seqRunning_) seqProcessSample();
-		const float x = processSample() * 0.5f;
+		float x = processSample() * 0.5f;
+		if (srOn)   // sample and hold at the reduced rate
+		{
+			srPhase_ += srStep;
+			if (srPhase_ >= 1.0) { srPhase_ -= std::floor(srPhase_); srHeld_ = x; }
+			x = srHeld_;
+		}
 		left[i] = right[i] = x * gain;   // DC is handled by the measured output coupling in processSample
 	}
 }

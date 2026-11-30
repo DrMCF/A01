@@ -67,6 +67,14 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 	n("masterTune", "Master Tune", -64, 63, 0);
 	n("bend", "Bend Range", 0, 12, 2);
 	n("velSens", "Velocity Sens", 0, 127, 127);
+	{   // sample-rate reducer (plugin only, not on the unit): sample-and-hold, Off down to 250 Hz on a log scale
+		NormalisableRange<float> r(250.f, 48000.f, [](float a, float b, float t) { return a * std::pow(b / a, t); },
+		                           [](float a, float b, float v) { return std::log(v / a) / std::log(b / a); });
+		l.add(std::make_unique<AudioParameterFloat>(ParameterID{ "srReduce", 1 }, "Sample Rate", r, 48000.f, AudioParameterFloatAttributes()
+			.withStringFromValueFunction([](float v, int) { return v >= 47900.f ? String("Off") : v >= 1000.f ? String(v / 1000.f, 1) + " kHz" : String(juce::roundToInt(v)) + " Hz"; })
+			.withValueFromStringFunction([](const String& s) { const auto t = s.trim().toLowerCase(); if (t.startsWith("off")) return 48000.f;
+				const float v = t.getFloatValue(); return t.contains("k") ? v * 1000.f : v; })));
+	}
 	l.add(std::make_unique<AudioParameterFloat>(ParameterID{ "outGain", 1 }, "Output", NormalisableRange<float>(-24.f, 6.f), -6.f,
 		AudioParameterFloatAttributes().withLabel("dB").withStringFromValueFunction([](float v, int) { return String(v, 1) + " dB"; })));
 
@@ -108,7 +116,7 @@ struct ParamReader
 			x.sw = i(ids::step(s, "sw")); x.note = i(ids::step(s, "note")); x.gate = i(ids::step(s, "gate"));
 			x.cutoff = i(ids::step(s, "cut")); x.reso = i(ids::step(s, "res")); x.velocity = i(ids::step(s, "vel"));
 		}
-		p.masterTune = i("masterTune"); p.bendRange = i("bend"); p.velSens = i("velSens"); p.outGainDb = get("outGain");
+		p.masterTune = i("masterTune"); p.bendRange = i("bend"); p.velSens = i("velSens"); p.outGainDb = get("outGain"); p.srReduceHz = get("srReduce");
 	}
 	juce::AudioProcessorValueTreeState& st;
 };

@@ -15,6 +15,7 @@ Every constant in `engine/A01Engine.cpp` (namespace `m`) comes from recordings o
 - **Hardware vs emulation (full suite)**: envelopes, portamento, sustain, velocity, PW, waves, octave, porta, legato, priority, hold, CCs within 0.1-1 dB / a few %; filter grids 0.8-1.7 dB (3-6 dB at resonance 127, where the filter self-oscillates); noise within 1 dB per octave; the unit's own 16 tones within 0.9 dB per band and 0.5 dB in level. The unit is ~9 cents sharp; the emulation is at concert pitch (Master Tune).
 - Left out on purpose: at cutoff 0 the unit outputs a DC thump with no tone; the emulation is silent there.
 - **SEQ**: 16 steps with Off/On/Tie, key, gate, per-step cutoff/resonance, velocity; steps, shuffle, scale, Off Step, 7 step orders; host sync or internal tempo. Measured on the unit's own sequencer: a **Tie** (Gate 101%) makes the next step a continuation of the tied note - its pitch is ignored, no retrigger, and its gate (or its own tie) ends the note; a rest after a tie ends it as the rest starts. Step cutoff/resonance use the CC 74/71 curve; a step with no value ("--", FF on the unit) keeps the previous step's value, an explicit 0 (64 on the unit) returns to the tone's value.
+- **Rate** (SYSTEM/OUTPUT, plugin only - not on the unit): sample-rate reducer, sample-and-hold on the output, Off down to 250 Hz (log knob).
 
 ## Hardware editor mode (A-01 on USB)
 The HARDWARE bar talks to the unit with Roland SysEx (model ID `00 00 00 1B`, device ID 10H by default):

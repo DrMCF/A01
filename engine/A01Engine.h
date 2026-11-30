@@ -84,6 +84,7 @@ struct Params
 	int bendRange = 2;      // semitones
 	int velSens = 127;      // 0-127; the unit is fully velocity-sensitive (measured: level = velocity/127)
 	float outGainDb = -6.f;
+	float srReduceHz = 48000.f;   // sample-rate reducer (plugin only): >= 47900 = off, down to 250 Hz
 };
 
 class Engine
@@ -152,6 +153,7 @@ private:
 	enum Stage { kIdle, kAttack, kDecay, kSustain, kRelease } stage_ = kIdle;
 	float env_ = 0, gateAmp_ = 0;
 	float cutGate_ = 1.f;   // mutes the output while the cutoff is below step 1
+	double srPhase_ = 1.0; float srHeld_ = 0.f;   // sample-rate reducer state
 	double dcRate_ = 0; float cplR_[3] = {}, cplX_[3] = {}, cplY_[3] = {};   // output coupling (2, 4, 2 Hz)
 
 	// LFO

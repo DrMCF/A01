@@ -52,7 +52,7 @@ A01Editor::A01Editor(A01Processor& p)
 	choice("lfoWave", "Wave"); knob("lfoPitch", "LFO Mod"); knob("lfoRate", "LFO Rate"); knob("lfoPwm", "LFO PWM");
 	toggle("seqRun", "Run"); toggle("seqHost", "Sync to host"); knob("tempo", "Tempo"); knob("lastStep", "Steps"); knob("shuffle", "Shuffle");
 	choice("order", "Step Order"); choice("scale", "Scale"); choice("offStep", "Off Step");
-	knob("outGain", "Output"); knob("bend", "Bend"); knob("velSens", "Vel Sens"); knob("masterTune", "Tune");
+	knob("outGain", "Output"); knob("bend", "Bend"); knob("velSens", "Vel Sens"); knob("masterTune", "Tune"); knob("srReduce", "Rate");
 
 	for (int i = 0; i < 16; ++i)
 	{
@@ -313,7 +313,7 @@ void A01Editor::resized()
 	section(350, top2, 400, h2, "DISPLAY");
 	scopeArea_ = { 362, top2 + 24, 376, h2 - 34 };
 	section(758, top2, 410, h2, "SYSTEM / OUTPUT");
-	placeKnob("outGain", 772, top2 + 24); placeKnob("velSens", 848, top2 + 24); placeKnob("bend", 924, top2 + 24); placeKnob("masterTune", 1000, top2 + 24);
+	placeKnob("outGain", 772, top2 + 24); placeKnob("velSens", 848, top2 + 24); placeKnob("bend", 924, top2 + 24); placeKnob("masterTune", 1000, top2 + 24); placeKnob("srReduce", 1076, top2 + 24);
 
 	// SEQ
 	const int sy = top2 + h2 + 8, sh = 250;
